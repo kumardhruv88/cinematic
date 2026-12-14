@@ -1,460 +1,309 @@
-import pandas as pd
 import os
-import requests
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
-from concurrent.futures import ThreadPoolExecutor, as_completed
+
+import numpy as np
+import pandas as pd
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
 from config import Config
-from models.hybrid import HybridRecommender
+from engine import RecommendationEngine
+
+TMDB_IMG = "https://image.tmdb.org/t/p"
+MIN_BROWSE_VOTES = 20   # browse rows / search ranking ignore titles with too few ratings
+
 
 class APIService:
     _instance = None
-    
+
     def __init__(self):
-        self.movies_df = None
-        self.hybrid_recommender = None
+        self.movies_df = pd.DataFrame()
+        self.engine = None
         self.tmdb_base_url = "https://api.themoviedb.org/3"
         self.tmdb_headers = {
             "accept": "application/json",
-            "Authorization": f"Bearer {Config.TMDB_ACCESS_TOKEN}"
+            "Authorization": f"Bearer {Config.TMDB_ACCESS_TOKEN}",
         }
-        # Thread pool for parallel API requests
         self.executor = ThreadPoolExecutor(max_workers=20)
-        
+        # One pooled session with retries: TMDB occasionally resets connections
+        self.http = requests.Session()
+        retry = Retry(total=2, backoff_factor=0.3, status_forcelist=(429, 500, 502, 503, 504),
+                      allowed_methods=('GET',))
+        self.http.mount('https://', HTTPAdapter(max_retries=retry, pool_maxsize=20))
+        self.http.headers.update(self.tmdb_headers)
+
     @classmethod
     def get_instance(cls):
         if cls._instance is None:
             cls._instance = APIService()
             cls._instance.initialize()
         return cls._instance
-        
+
     def initialize(self):
-        print("Initializing API Service...")
-        # Load Metadata
-        meta_path = os.path.join(Config.PROCESSED_DATA_DIR, 'movies_metadata.pkl')
-        if os.path.exists(meta_path):
-            self.movies_df = pd.read_pickle(meta_path)
-            # Pre-compute lowercase title for faster search
-            if 'title' in self.movies_df.columns:
-                self.movies_df['title_search'] = self.movies_df['title'].str.lower()
-        else:
-            print("Metadata not found. Service might be degraded.")
-            self.movies_df = pd.DataFrame()
+        catalog_path = os.path.join(Config.PROCESSED_DATA_DIR, 'movies.csv.gz')
+        df = pd.read_csv(catalog_path, keep_default_na=False, na_values={'bayes': [''], 'ml_rating': ['']})
+        df['genres'] = df['genres'].map(lambda g: [x for x in str(g).split('|') if x])
+        df['search_key'] = (df['display_title'] + ' ' + df['title']).str.lower()
+        self.movies_df = df.set_index('movieId', drop=False)
+        self.genres = sorted({g for gs in df['genres'] for g in gs})
 
-        # Load Links for TMDB IDs (Images)
+        engine_path = os.path.join(Config.MODEL_DIR, 'engine.npz')
         try:
-            links_path = os.path.join(Config.RAW_DATA_DIR, 'links.csv')
-            if os.path.exists(links_path) and not self.movies_df.empty:
-                links_df = pd.read_csv(links_path)
-                # Merge on movieId
-                self.movies_df = self.movies_df.merge(links_df, on='movieId', how='left')
-                # Fill NaNs
-                self.movies_df['tmdbId'] = self.movies_df['tmdbId'].fillna(0).astype(int)
+            self.engine = RecommendationEngine.load(engine_path)
         except Exception as e:
-            print(f"Error loading links: {e}")
+            print(f"Recommendation engine unavailable ({e}); falling back to popularity.")
 
-        # Initialize Recommender
-        self.hybrid_recommender = HybridRecommender(Config.MODEL_DIR)
-        try:
-            self.hybrid_recommender.load_models()
-        except:
-            print("Could not load ML models. Recommendations will be fallback.")
+    # ------------------------------------------------------------- records
+    def _record(self, movie_id):
+        """Base record for a movie in the shape the frontend expects."""
+        row = self.movies_df.loc[movie_id]
+        ml = float(row['ml_rating'] or 0)
+        return {
+            'movieId': int(row['movieId']),
+            'title': row['display_title'],
+            'year': int(row['year']) or None,
+            'genres': list(row['genres']),
+            'tmdbId': int(row['tmdbId']),
+            'vote_count': int(row['vote_count']),
+            # Fallback rating on a 10-point scale until TMDB's arrives
+            'rating': round(ml * 2, 1) if row['vote_count'] >= MIN_BROWSE_VOTES else None,
+        }
 
-    @lru_cache(maxsize=2000)
+    def tmdb_id_for(self, movie_id):
+        if movie_id in self.movies_df.index:
+            return int(self.movies_df.at[movie_id, 'tmdbId']) or None
+        return None
+
+    def _records(self, movie_ids):
+        return [self._record(m) for m in movie_ids if m in self.movies_df.index]
+
+    @lru_cache(maxsize=4000)
     def fetch_tmdb_data(self, tmdb_id):
-        """Fetches poster and metadata from TMDB API"""
-        if not tmdb_id: return {}
-        
+        if not tmdb_id:
+            return {}
         try:
-            url = f"{self.tmdb_base_url}/movie/{tmdb_id}"
-            # Shorter timeout to prevent blocking, but enough for API
-            response = requests.get(url, headers=self.tmdb_headers, timeout=2)
-            if response.status_code == 200:
-                data = response.json()
+            res = self.http.get(f"{self.tmdb_base_url}/movie/{tmdb_id}", timeout=3)
+            if res.status_code == 200:
+                d = res.json()
                 return {
-                    'poster_path': data.get('poster_path'),
-                    'overview': data.get('overview'),
-                    'vote_average': data.get('vote_average'),
-                    'release_date': data.get('release_date'),
-                    'runtime': data.get('runtime')
+                    'poster_path': d.get('poster_path'),
+                    'backdrop_path': d.get('backdrop_path'),
+                    'overview': d.get('overview'),
+                    'vote_average': d.get('vote_average'),
+                    'vote_count': d.get('vote_count'),
+                    'runtime': d.get('runtime'),
                 }
-        except Exception as e:
-            # Silent fail for individual image fetch to keep list loading
+        except requests.RequestException:
             pass
         return {}
 
-    def enrich_movie(self, movie_record):
-        """Adds TMDB data to a movie record (Single)"""
-        if not movie_record: return movie_record
+    def enrich_movie(self, movie):
+        tmdb = self.fetch_tmdb_data(movie.get('tmdbId'))
+        if tmdb.get('poster_path'):
+            movie['posterPath'] = f"{TMDB_IMG}/w500{tmdb['poster_path']}"
+        if tmdb.get('backdrop_path'):
+            movie['backdropPath'] = f"{TMDB_IMG}/w1280{tmdb['backdrop_path']}"
+        if tmdb.get('overview'):
+            movie['description'] = tmdb['overview']
+        if tmdb.get('vote_average') and (tmdb.get('vote_count') or 0) >= 50:
+            movie['rating'] = round(float(tmdb['vote_average']), 1)
+        if tmdb.get('runtime'):
+            movie['runtime'] = tmdb['runtime']
+        return movie
 
-        tmdb_id = movie_record.get('tmdbId')
-        if tmdb_id:
-            tmdb_data = self.fetch_tmdb_data(tmdb_id)
-            if tmdb_data.get('poster_path'):
-                movie_record['posterPath'] = "https://image.tmdb.org/t/p/w500" + tmdb_data['poster_path']
-            if tmdb_data.get('overview'):
-                movie_record['description'] = tmdb_data['overview']
-            # Optionally update rating if missing in dataset
-            if not movie_record.get('vote_average') and tmdb_data.get('vote_average'):
-                 movie_record['rating'] = tmdb_data['vote_average']
-            if tmdb_data.get('runtime'):
-                 movie_record['runtime'] = tmdb_data['runtime']
+    def enrich_movies_parallel(self, movies):
+        return list(self.executor.map(self.enrich_movie, movies)) if movies else []
 
-        return movie_record
+    def _enriched_with_posters(self, items, limit):
+        """Enrich ranked items and keep the first `limit` that have a poster."""
+        enriched = self.enrich_movies_parallel(items)
+        return [m for m in enriched if m.get('posterPath')][:limit]
 
-    def get_movie_credits(self, tmdb_id):
-        """Fetches cast and crew credits for a movie from TMDB"""
-        if not tmdb_id:
-            return {'cast': [], 'director': None}
-        try:
-            url = f"{self.tmdb_base_url}/movie/{int(tmdb_id)}/credits"
-            response = requests.get(url, headers=self.tmdb_headers, timeout=2)
-            if response.status_code == 200:
-                data = response.json()
-                cast_raw = data.get('cast', [])[:12]
-                crew = data.get('crew', [])
-                director = next((c['name'] for c in crew if c.get('job') == 'Director'), None)
-                writer = next((c['name'] for c in crew if c.get('job') in ['Screenplay', 'Writer', 'Story']), None)
-                cast = [
-                    {
-                        'name': c.get('name'),
-                        'character': c.get('character'),
-                        'profile_path': f"https://image.tmdb.org/t/p/w185{c['profile_path']}" if c.get('profile_path') else None
-                    }
-                    for c in cast_raw
-                ]
-                return {'cast': cast, 'director': director, 'writer': writer}
-        except Exception as e:
-            print(f"Error fetching movie credits: {e}")
-        return {'cast': [], 'director': None, 'writer': None}
+    # ------------------------------------------------------- recommendations
+    def get_recommendations(self, watched_ids, top_n=20, genre=None, saved_ids=None, exclude_ids=None):
+        if self.engine is None:
+            return self.get_trending(limit=top_n, genre=genre)
 
-    def get_series_credits(self, tv_id):
-        """Fetches cast and crew credits for a TV series from TMDB"""
-        if not tv_id:
-            return {'cast': [], 'director': None}
-        try:
-            url = f"{self.tmdb_base_url}/tv/{int(tv_id)}/credits"
-            response = requests.get(url, headers=self.tmdb_headers, timeout=3)
-            if response.status_code == 200:
-                data = response.json()
-                cast_raw = data.get('cast', [])[:12]
-                crew = data.get('crew', [])
-                creator = next((c['name'] for c in crew if c.get('job') in ['Executive Producer', 'Creator', 'Series Director']), None)
-                cast = [
-                    {
-                        'name': c.get('name'),
-                        'character': c.get('character'),
-                        'profile_path': f"https://image.tmdb.org/t/p/w185{c['profile_path']}" if c.get('profile_path') else None
-                    }
-                    for c in cast_raw
-                ]
-                return {'cast': cast, 'creator': creator}
-        except Exception as e:
-            print(f"Error fetching series credits: {e}")
-        return {'cast': [], 'creator': None}
+        ranked = self.engine.recommend(
+            watched_ids, top_n=top_n + 10, genre=genre, saved=saved_ids, exclude=exclude_ids)
+        titles = self.movies_df['display_title']
+        items = []
+        for r in ranked:
+            if r['movieId'] not in self.movies_df.index:
+                continue
+            rec = self._record(r['movieId'])
+            rec['score'] = r['score']
+            rec['reason'] = r['reason']
+            if r['because'] in titles.index:
+                rec['because'] = {'movieId': r['because'], 'title': titles.loc[r['because']]}
+            items.append(rec)
+        return self._enriched_with_posters(items, top_n)
 
-    def enrich_movies_parallel(self, movies_list):
-        """Enriches a list of movies via parallel API calls"""
-        if not movies_list: return []
-        
-        # We can submit all tasks to the executor
-        # Since enrich_movie modifies the dict in place or returns it, 
-        # using map match order is easiest.
-        return list(self.executor.map(self.enrich_movie, movies_list))
-            
-    def get_movie_details(self, movie_id):
-        if self.movies_df is None or self.movies_df.empty:
-            return None
+    def get_trending(self, limit=20, genre=None):
+        if self.engine is not None:
+            ids = [r['movieId'] for r in self.engine.popular(top_n=limit + 10, genre=genre)]
+        else:
+            df = self._browse_pool(genre).sort_values('bayes', ascending=False)
+            ids = df['movieId'].head(limit + 10).tolist()
+        return self._enriched_with_posters(self._records(ids), limit)
 
-        row = self.movies_df[self.movies_df['movieId'] == movie_id]
-        if row.empty:
-            return None
-
-        movie_data = row.iloc[0].to_dict()
-        tmdb_id = movie_data.get('tmdbId')
-
-        # ── Fetch TMDB metadata + credits IN PARALLEL ──────────
-        def _get_tmdb():   return self.fetch_tmdb_data(tmdb_id) if tmdb_id else {}
-        def _get_credits(): return self.get_movie_credits(int(tmdb_id)) if tmdb_id else {'cast': [], 'director': None, 'writer': None}
-
-        future_tmdb    = self.executor.submit(_get_tmdb)
-        future_credits = self.executor.submit(_get_credits)
-
-        tmdb_data = future_tmdb.result(timeout=3)
-        credits   = future_credits.result(timeout=3)
-
-        # Apply TMDB metadata
-        if tmdb_data.get('poster_path'):
-            movie_data['posterPath'] = "https://image.tmdb.org/t/p/w500" + tmdb_data['poster_path']
-        if tmdb_data.get('overview'):
-            movie_data['description'] = tmdb_data['overview']
-        if tmdb_data.get('vote_average'):
-            movie_data['rating'] = tmdb_data['vote_average']
-        if tmdb_data.get('runtime'):
-            movie_data['runtime'] = tmdb_data['runtime']
-
-        movie_data['credits'] = credits
-        return movie_data
-
-    def get_recommendations(self, watched_ids, top_n=20, genre=None):
-        # Safely check if collaborative model is loaded
-        try:
-            has_model = bool(self.hybrid_recommender and self.hybrid_recommender.collaborative)
-        except Exception:
-            has_model = False
-
-        if not has_model:
-            return self.get_trending(limit=top_n)
-
-        # Detect preferred genres from watch history (for implicit genre boosting)
-        preferred_genres = {}  # genre -> count
-        if watched_ids and not genre:
-            for wid in watched_ids:
-                row = self.movies_df[self.movies_df['movieId'] == wid]
-                if not row.empty:
-                    movie_genres = row.iloc[0].get('genres', [])
-                    if isinstance(movie_genres, list):
-                        for g in movie_genres:
-                            preferred_genres[g] = preferred_genres.get(g, 0) + 1
-            # Normalise weights
-            total = sum(preferred_genres.values()) or 1
-            preferred_genres = {g: c / total for g, c in preferred_genres.items()}
-
-        fetch_n = top_n * 6 if (genre or preferred_genres) else top_n * 2
-        recs = self.hybrid_recommender.recommend(watched_movie_ids=watched_ids, top_n=fetch_n)
-
-        candidates = []
-        for rec in recs:
-            row = self.movies_df[self.movies_df['movieId'] == rec['movieId']]
-            if not row.empty:
-                data = row.iloc[0].to_dict()
-
-                # Strict genre filter (when explicit genre param given)
-                if genre:
-                    movie_genres = data.get('genres', [])
-                    if not isinstance(movie_genres, list) or genre not in movie_genres:
-                        continue
-
-                ml_score = rec['score']
-
-                # Genre-affinity boost when no explicit filter
-                genre_boost = 0.0
-                if preferred_genres:
-                    movie_genres = data.get('genres', [])
-                    if isinstance(movie_genres, list):
-                        genre_boost = sum(preferred_genres.get(g, 0) for g in movie_genres)
-
-                data['score'] = ml_score + genre_boost * 0.4  # blend ML + genre signal
-                candidates.append(data)
-
-        # Sort by blended score so genre-matching movies bubble up
-        candidates.sort(key=lambda x: x.get('score', 0), reverse=True)
-        candidates = candidates[:top_n]
-
-        # Enrich only the final list
-        results = self.enrich_movies_parallel(candidates)
-
-        # Fallback for explicit genre filter
-        if len(results) < top_n and genre:
-            needed = top_n - len(results)
-            fallback_result = self.get_movies(page=1, limit=needed, genre=genre, sort_by='votes')
-            existing_ids = set(r['movieId'] for r in results)
-            for movie in fallback_result['data']:
-                if movie['movieId'] not in existing_ids:
-                    movie['score'] = 0.5
-                    results.append(movie)
-
-        return results
+    # ---------------------------------------------------------------- browse
+    def _browse_pool(self, genre=None):
+        df = self.movies_df[self.movies_df['vote_count'] >= MIN_BROWSE_VOTES]
+        if genre:
+            df = df[df['genres'].map(lambda gs: genre in gs)]
+        return df
 
     def get_movies(self, page=1, limit=20, genre=None, year=None, min_rating=0, sort_by='popularity', max_duration=None):
-        if self.movies_df is None or self.movies_df.empty:
-            return {'data': [], 'total': 0, 'page': page, 'pages': 0}
-            
-        filtered_df = self.movies_df.copy()
-        
-        # Apply Filters (Pre-Enrichment)
-        if genre:
-            mask = filtered_df['genres'].apply(lambda x: genre in x if isinstance(x, list) else False)
-            filtered_df = filtered_df[mask]
-            
+        df = self._browse_pool(genre)
         if year:
             try:
-                target_year = int(year)
-                filtered_df = filtered_df[filtered_df['year'].fillna(-1).astype(int) == target_year]
+                df = df[df['year'] == int(year)]
             except ValueError:
                 pass
-            
-        if min_rating > 0:
-            filtered_df = filtered_df[filtered_df['vote_average'].fillna(0) >= float(min_rating)]
-            
-        # Sorting
-        if sort_by == 'latest':
-            filtered_df = filtered_df.sort_values('year', ascending=False)
-        elif sort_by == 'rating':
-            filtered_df = filtered_df.sort_values('vote_average', ascending=False)
-        elif sort_by == 'votes':
-            filtered_df = filtered_df.sort_values('vote_count', ascending=False)
-        else: 
-            sort_col = 'popularity' if 'popularity' in filtered_df.columns else 'vote_count'
-            filtered_df = filtered_df.sort_values(sort_col, ascending=False)
+        if min_rating and float(min_rating) > 0:
+            # UI slider is on a 10-point scale; MovieLens ratings are out of 5.
+            df = df[df['bayes'] * 2 >= float(min_rating)]
 
-        # Pagination for FETCHING candidates
-        # Note: If we filter by duration post-fetch, we might end up with fewer items than 'limit'.
-        # To mitigate, we fetch a buffer logic or just return what we have (MVP approach).
-        # Better: Fetch 'limit' items, enrich, filter. If count < limit, fetch next batch.
-        # COMPLEXITY SIMPLIFICATION: We will apply duration filter on the returned page ONLY.
-        
-        total_items = len(filtered_df)
-        total_pages = max(1, (total_items + limit - 1) // limit)
-        
+        if sort_by == 'latest':
+            df = df.sort_values(['year', 'vote_count'], ascending=False)
+        elif sort_by == 'rating':
+            df = df.sort_values('bayes', ascending=False)   # Bayesian average: no 5.0-from-1-vote
+        elif sort_by == 'votes':
+            df = df.sort_values('vote_count', ascending=False)
+        else:  # popularity: widely watched, recently watched, and well liked
+            score = (np.log1p(df['vote_count']) + 0.6 * np.log1p(df['recent'])) * df['bayes']
+            df = df.assign(_pop=score).sort_values('_pop', ascending=False)
+
+        total = len(df)
+        pages = max(1, (total + limit - 1) // limit)
         start = (page - 1) * limit
-        end = start + limit
-        
-        raw_results = filtered_df.iloc[start:end].to_dict('records')
-        
-        # Parallel Enrichment
-        data = self.enrich_movies_parallel(raw_results)
-        
-        # Apply Duration Filter (Post-Enrichment)
+        data = self.enrich_movies_parallel(self._records(df['movieId'].iloc[start:start + limit].tolist()))
+
         if max_duration:
             try:
                 max_d = int(max_duration)
-                # Keep items where runtime is unknown (None) or <= max_d
-                # Flexible: If unknown, keep it.
-                data = [m for m in data if not m.get('runtime') or m.get('runtime') <= max_d]
+                data = [m for m in data if not m.get('runtime') or m['runtime'] <= max_d]
             except ValueError:
                 pass
-        
-        return {
-            'data': data,
-            'total': total_items,
-            'page': page,
-            'pages': total_pages
-        }
+        return {'data': data, 'total': total, 'page': page, 'pages': pages}
 
     def search_movies(self, query, limit=10):
-        if self.movies_df is None: return []
-        
-        # Optimized Search using pre-computed lowercase column if available
-        # OR just use title.str.contains with case=False which is reasonably fast
-        # but let's be robust
-        
-        q_lower = query.lower()
-        if 'title_search' in self.movies_df.columns:
-             mask = self.movies_df['title_search'].str.contains(q_lower, na=False)
-        else:
-             mask = self.movies_df['title'].str.contains(query, case=False, na=False)
-             
-        raw_results = self.movies_df[mask].head(limit).to_dict('records')
-        
-        return self.enrich_movies_parallel(raw_results)
-    
-    def get_trending(self, limit=20):
-        if self.movies_df is None or self.movies_df.empty: return []
-        
-        if 'vote_count' in self.movies_df.columns:
-            min_votes = self.movies_df['vote_count'].quantile(0.90)
-            trending_candidates = self.movies_df[self.movies_df['vote_count'] >= min_votes]
-            raw_results = trending_candidates.sort_values('vote_average', ascending=False).head(limit).to_dict('records')
-        else:
-             raw_results = self.movies_df.sample(n=min(limit, len(self.movies_df))).to_dict('records')
-             
-        return self.enrich_movies_parallel(raw_results)
+        q = query.lower().strip()
+        if not q:
+            return []
+        df = self.movies_df[self.movies_df['search_key'].str.contains(q, regex=False)]
+        if df.empty:
+            return []
+        title = df['display_title'].str.lower()
+        rank = np.where(title == q, 0, np.where(title.str.startswith(q), 1, 2))
+        df = df.assign(_rank=rank).sort_values(['_rank', 'vote_count'], ascending=[True, False])
+        return self.enrich_movies_parallel(self._records(df['movieId'].head(limit).tolist()))
 
     def get_genres(self):
-        if self.movies_df is None or self.movies_df.empty: return []
-        
-        all_genres = set()
-        for genres in self.movies_df['genres']:
-            if isinstance(genres, list):
-                all_genres.update(genres)
-        
-        return sorted(list(all_genres))
+        return self.genres
 
-    def _normalize_tv_data(self, tv_data):
-        """Normalizes TMDB TV data to match our Movie structure"""
-        if not tv_data: return None
-        
+    # ----------------------------------------------------------------- detail
+    def get_movie_credits(self, tmdb_id):
+        empty = {'cast': [], 'director': None, 'writer': None}
+        if not tmdb_id:
+            return empty
+        try:
+            res = self.http.get(f"{self.tmdb_base_url}/movie/{int(tmdb_id)}/credits", timeout=3)
+            if res.status_code == 200:
+                data = res.json()
+                crew = data.get('crew', [])
+                return {
+                    'cast': self._cast(data.get('cast', [])),
+                    'director': next((c['name'] for c in crew if c.get('job') == 'Director'), None),
+                    'writer': next((c['name'] for c in crew if c.get('job') in ('Screenplay', 'Writer', 'Story')), None),
+                }
+        except requests.RequestException as e:
+            print(f"Error fetching movie credits: {e}")
+        return empty
+
+    @staticmethod
+    def _cast(cast_raw):
+        return [{
+            'name': c.get('name'),
+            'character': c.get('character'),
+            'profile_path': f"{TMDB_IMG}/w185{c['profile_path']}" if c.get('profile_path') else None,
+        } for c in cast_raw[:12]]
+
+    def get_movie_details(self, movie_id):
+        if movie_id not in self.movies_df.index:
+            return None
+        movie = self._record(movie_id)
+        tmdb_id = movie['tmdbId']
+        f_credits = self.executor.submit(self.get_movie_credits, tmdb_id)
+        self.enrich_movie(movie)
+        try:
+            movie['credits'] = f_credits.result(timeout=4)
+        except Exception:
+            movie['credits'] = {'cast': [], 'director': None, 'writer': None}
+        return movie
+
+    # ----------------------------------------------------------------- series
+    def _normalize_tv_data(self, tv):
+        if not tv:
+            return None
         return {
-            'movieId': tv_data.get('id'), # Use TMDB ID as ID for series
-            'tmdbId': tv_data.get('id'),
-            'title': tv_data.get('name'),
-            'year': tv_data.get('first_air_date', '')[:4] if tv_data.get('first_air_date') else '',
-            'posterPath': f"https://image.tmdb.org/t/p/w500{tv_data.get('poster_path')}" if tv_data.get('poster_path') else None,
-            'rating': tv_data.get('vote_average'),
-            'description': tv_data.get('overview'),
-            'genres': [g['name'] for g in tv_data.get('genres', [])] if 'genres' in tv_data else [],
-            'type': 'tv' # Marker to distinguish
+            'movieId': tv.get('id'),
+            'tmdbId': tv.get('id'),
+            'title': tv.get('name'),
+            'year': (tv.get('first_air_date') or '')[:4],
+            'posterPath': f"{TMDB_IMG}/w500{tv['poster_path']}" if tv.get('poster_path') else None,
+            'rating': tv.get('vote_average'),
+            'description': tv.get('overview'),
+            'genres': [g['name'] for g in tv.get('genres', [])],
+            'type': 'tv',
         }
 
-    def get_popular_series(self, page=1):
-        """Fetches popular TV series from TMDB"""
+    def _tmdb_get(self, path, params=None):
         try:
-            url = f"{self.tmdb_base_url}/tv/popular?page={page}"
-            response = requests.get(url, headers=self.tmdb_headers, timeout=2)
-            if response.status_code == 200:
-                results = response.json().get('results', [])
-                return [self._normalize_tv_data(item) for item in results]
-        except Exception as e:
-            print(f"Error fetching popular series: {e}")
-        return []
+            res = self.http.get(f"{self.tmdb_base_url}{path}", params=params, timeout=3)
+            if res.status_code == 200:
+                return res.json()
+        except requests.RequestException as e:
+            print(f"TMDB error on {path}: {e}")
+        return None
+
+    def get_popular_series(self, page=1):
+        data = self._tmdb_get('/tv/popular', {'page': page}) or {}
+        return [self._normalize_tv_data(t) for t in data.get('results', [])]
 
     def search_series(self, query):
-        """Searches for TV series on TMDB"""
-        if not query: return []
-        try:
-            url = f"{self.tmdb_base_url}/search/tv?query={query}"
-            response = requests.get(url, headers=self.tmdb_headers, timeout=2)
-            if response.status_code == 200:
-                results = response.json().get('results', [])
-                return [self._normalize_tv_data(item) for item in results]
-        except Exception as e:
-            print(f"Error searching series: {e}")
-        return []
+        if not query:
+            return []
+        data = self._tmdb_get('/search/tv', {'query': query}) or {}
+        return [self._normalize_tv_data(t) for t in data.get('results', [])]
 
     def get_series_details(self, tv_id):
-        """Fetches TV show details and recommendations"""
-        try:
-            # Details
-            url = f"{self.tmdb_base_url}/tv/{tv_id}"
-            response = requests.get(url, headers=self.tmdb_headers, timeout=2)
-            if response.status_code != 200: return None
-
-            details = self._normalize_tv_data(response.json())
-
-            # Credits
-            details['credits'] = self.get_series_credits(tv_id)
-
-            # Recommendations
-            rec_url = f"{self.tmdb_base_url}/tv/{tv_id}/recommendations"
-            rec_res = requests.get(rec_url, headers=self.tmdb_headers, timeout=2)
-            recs = []
-            if rec_res.status_code == 200:
-                 recs = [self._normalize_tv_data(item) for item in rec_res.json().get('results', [])[:10]]
-
-            return {'details': details, 'recommendations': recs}
-
-        except Exception as e:
-            print(f"Error fetching series details: {e}")
+        f_details = self.executor.submit(self._tmdb_get, f'/tv/{tv_id}')
+        f_credits = self.executor.submit(self._tmdb_get, f'/tv/{tv_id}/credits')
+        f_recs = self.executor.submit(self._tmdb_get, f'/tv/{tv_id}/recommendations')
+        raw = f_details.result()
+        if not raw:
             return None
+        details = self._normalize_tv_data(raw)
+        credits = f_credits.result() or {}
+        crew = credits.get('crew', [])
+        details['credits'] = {
+            'cast': self._cast(credits.get('cast', [])),
+            'creator': ([c['name'] for c in raw.get('created_by', [])] or [None])[0]
+            or next((c['name'] for c in crew if c.get('job') in ('Executive Producer', 'Series Director')), None),
+        }
+        recs = [self._normalize_tv_data(t) for t in (f_recs.result() or {}).get('results', [])[:10]]
+        return {'details': details, 'recommendations': recs}
 
     def get_series_season(self, tv_id, season_number):
-        """Fetches episodes for a specific season"""
-        try:
-            url = f"{self.tmdb_base_url}/tv/{tv_id}/season/{season_number}"
-            response = requests.get(url, headers=self.tmdb_headers, timeout=2)
-            if response.status_code == 200:
-                data = response.json()
-                episodes = []
-                for ep in data.get('episodes', []):
-                    img_path = ep.get('still_path')
-                    episodes.append({
-                        'episode_number': ep.get('episode_number'),
-                        'name': ep.get('name'),
-                        'overview': ep.get('overview'),
-                        'still_path': f"https://image.tmdb.org/t/p/w500{img_path}" if img_path else None,
-                        'air_date': ep.get('air_date')
-                    })
-                return episodes
-        except Exception as e:
-            print(f"Error fetching season details: {e}")
-        return []
+        data = self._tmdb_get(f'/tv/{tv_id}/season/{season_number}') or {}
+        return [{
+            'episode_number': ep.get('episode_number'),
+            'name': ep.get('name'),
+            'overview': ep.get('overview'),
+            'still_path': f"{TMDB_IMG}/w500{ep['still_path']}" if ep.get('still_path') else None,
+            'air_date': ep.get('air_date'),
+        } for ep in data.get('episodes', [])]

@@ -1,0 +1,5 @@
+# Offline training only (python train_models.py) - not needed by the deployed API
+-r requirements.txt
+scipy>=1.10.0
+scikit-learn>=1.4.0
+pyarrow>=14.0.0

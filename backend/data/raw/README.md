@@ -1,9 +1,13 @@
-# MovieLens Dataset
+# MovieLens Dataset (training input only)
 
-Please download the MovieLens 25M dataset (or the specific version mentioned in your project requirements if different) and place the unearthed CSV files in this directory.
+Download **MovieLens 32M** (`ml-32m.zip`) from https://grouplens.org/datasets/movielens/
+and extract these files here:
 
-Expected files:
 - movies.csv
 - ratings.csv
 - tags.csv
 - links.csv
+
+They are only needed to run `python train_models.py`; the deployed API reads the
+generated artifacts in `data/models/engine.npz` and `data/processed/movies.csv.gz`.
+See README.txt for the dataset licence (non-commercial use, attribution required).

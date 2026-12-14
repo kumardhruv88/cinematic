@@ -1,12 +1,12 @@
-from flask import Flask
-from flask_cors import CORS
-from api.routes import api_bp
-from config import Config
 from dotenv import load_dotenv
-import os
 
-# Load .env variables before anything else
+# Load .env before importing config, which reads environment variables
 load_dotenv()
+
+from flask import Flask  # noqa: E402
+from flask_cors import CORS  # noqa: E402
+from api.routes import api_bp  # noqa: E402
+from config import Config  # noqa: E402
 
 def create_app(config_class=Config):
     app = Flask(__name__)

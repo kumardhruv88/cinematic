@@ -3,76 +3,100 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import Container from '../layout/Container';
 
-// Only confirmed-working TMDB backdrop images
+// Only confirmed-working TMDB backdrop images (file names; size chosen per screen)
 const CREATIVE_MOODS = [
     {
-        id: 155,
+        id: 58559, // MovieLens id (TMDB 155)
         title: "The Dark Knight",
         quote: "If you want to embrace the shadows...",
         description: "When the Joker wreaks havoc on Gotham, Batman must accept one of the greatest psychological tests of his ability to fight injustice.",
         year: 2008,
         rating: "8.5",
         genre: ["Action", "Crime"],
-        backdrop: "https://image.tmdb.org/t/p/original/hkBaDkMWbLaf8B1lsWsKX7Ew3Xq.jpg"
+        backdrop: "hkBaDkMWbLaf8B1lsWsKX7Ew3Xq.jpg"
     },
     {
-        id: 27205,
+        id: 79132, // MovieLens id (TMDB 27205)
         title: "Inception",
         quote: "If you want to blow your mind...",
         description: "A thief who steals corporate secrets through dream-sharing technology is given the inverse task of planting an idea into a CEO's mind.",
         year: 2010,
         rating: "8.4",
         genre: ["Sci-Fi", "Thriller"],
-        backdrop: "https://image.tmdb.org/t/p/original/8ZTVqvKDQ8emSGUEMjsS4yHAwrp.jpg"
+        backdrop: "8ZTVqvKDQ8emSGUEMjsS4yHAwrp.jpg"
     },
     {
-        id: 680,
+        id: 296, // MovieLens id (TMDB 680)
         title: "Pulp Fiction",
         quote: "If you want to feel the rush...",
         description: "The lives of two mob hitmen, a boxer, a gangster and his wife intertwine in four tales of violence and redemption.",
         year: 1994,
         rating: "8.9",
         genre: ["Crime", "Drama"],
-        backdrop: "https://image.tmdb.org/t/p/original/suaEOtk1N1sgg2MTM7oZd2cfVp3.jpg"
+        backdrop: "suaEOtk1N1sgg2MTM7oZd2cfVp3.jpg"
     },
     {
-        id: 278,
+        id: 318, // MovieLens id (TMDB 278)
         title: "The Shawshank Redemption",
         quote: "If you want to feel hope...",
         description: "Two imprisoned men bond over several years, finding solace and eventual redemption through acts of common decency.",
         year: 1994,
         rating: "9.3",
         genre: ["Drama"],
-        backdrop: "https://image.tmdb.org/t/p/original/kXfqcdQKsToO0OUXHcrrNCHDBzO.jpg"
+        backdrop: "kXfqcdQKsToO0OUXHcrrNCHDBzO.jpg"
     }
 ];
 
+// w1280 is ~200KB and sharp up to ~1600 physical px; larger screens get the original.
+const backdropUrl = (file) => {
+    const px = typeof window !== 'undefined' ? window.innerWidth * (window.devicePixelRatio || 1) : 1280;
+    return `https://image.tmdb.org/t/p/${px > 1600 ? 'original' : 'w1280'}${file}`;
+};
+
 const HeroSection = () => {
     const [currentIndex, setCurrentIndex] = useState(0);
+    const [loaded, setLoaded] = useState({});
     const navigate = useNavigate();
+
+    // Preload every backdrop so a slide is only shown once its image is complete
+    useEffect(() => {
+        CREATIVE_MOODS.forEach((mood) => {
+            const img = new Image();
+            img.onload = () => setLoaded((prev) => ({ ...prev, [mood.backdrop]: true }));
+            img.src = backdropUrl(mood.backdrop);
+        });
+    }, []);
 
     useEffect(() => {
         const interval = setInterval(() => {
-            setCurrentIndex((prev) => (prev + 1) % CREATIVE_MOODS.length);
+            setCurrentIndex((prev) => {
+                const next = (prev + 1) % CREATIVE_MOODS.length;
+                // Stay on the current slide until the next image has fully downloaded
+                return loaded[CREATIVE_MOODS[next].backdrop] ? next : prev;
+            });
         }, 8000);
         return () => clearInterval(interval);
-    }, []);
+    }, [loaded]);
 
     const featured = CREATIVE_MOODS[currentIndex];
 
     return (
-        <div className="relative h-[55vh] min-h-[420px] w-full overflow-hidden -mt-14">
+        <div className="relative h-[min(56.25vw,85vh)] min-h-[460px] w-full overflow-hidden -mt-14 bg-[#0A0E27]">
 
-            {/* Background Image */}
-            <AnimatePresence mode="wait">
-                <motion.div
+            {/* Background Image — crossfades (no blank gap), 16:9 band shows the whole frame */}
+            <AnimatePresence initial={false}>
+                <motion.img
                     key={featured.backdrop}
+                    src={backdropUrl(featured.backdrop)}
+                    alt=""
+                    aria-hidden="true"
                     initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
+                    animate={{ opacity: loaded[featured.backdrop] ? 1 : 0 }}
                     exit={{ opacity: 0 }}
                     transition={{ duration: 1 }}
-                    className="absolute inset-0 bg-cover bg-center bg-no-repeat"
-                    style={{ backgroundImage: `url(${featured.backdrop})` }}
+                    onLoad={() => setLoaded((prev) => ({ ...prev, [featured.backdrop]: true }))}
+                    className="absolute inset-0 w-full h-full object-cover object-[center_25%]"
+                    fetchpriority={currentIndex === 0 ? 'high' : 'auto'}
                 />
             </AnimatePresence>
 

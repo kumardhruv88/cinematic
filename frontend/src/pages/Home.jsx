@@ -57,7 +57,9 @@ const Section = ({ title, movies = [], layout = 'grid', headerAction, children, 
 };
 
 const Home = () => {
-    const { watchedMovies } = useSession();
+    const { watchedMovies, myList } = useSession();
+    // Saved movies (not series — those live in a different ID space) are a strong taste signal
+    const savedMovieIds = myList.filter(m => m.type !== 'tv').map(m => m.movieId);
     const [selectedGenre, setSelectedGenre] = React.useState(null);
     const [isFilterOpen, setIsFilterOpen] = React.useState(false);
 
@@ -84,13 +86,14 @@ const Home = () => {
 
     // Fetch Recommendations
     const { data: recData, isLoading: recLoading } = useQuery({
-        queryKey: ['recommendations', watchedMovies, selectedGenre],
+        queryKey: ['recommendations', watchedMovies, savedMovieIds, selectedGenre],
         queryFn: async () => {
             const res = await fetch('/api/recommendations', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     watched: watchedMovies,
+                    saved: savedMovieIds,
                     limit: 20,
                     genre: selectedGenre
                 })

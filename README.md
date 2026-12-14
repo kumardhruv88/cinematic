@@ -47,7 +47,7 @@ graph TD
 
     subgraph Server [Backend Architecture]
         API
-        RecEngine[Hybrid Recommender]
+        RecEngine[Hybrid Recommender: item-CF + taste vector + content]
         LLMController[AI Inference Controller]
         Thread[ThreadPoolExecutor]
     end
@@ -97,10 +97,34 @@ Cinematiq features a dedicated AI assistant powered by state-of-the-art open-sou
   * `max_tokens`: **250** (Ensures concise, readable, and snappy responses)
   * `system_prompt`: Enforces strict cinematic-only topic adherence and explicit year formatting `e.g. Inception (2010)`.
 
-### 2. Dataset Engine
-* **Primary Database**: The Movie Database (TMDB) API
-* **Data Scale**: Real-time access to 1,000,000+ movies, cast members, and high-resolution posters.
-* **Accuracy/Filtering**: Strict backend algorithms strip out movies without valid posters/metadata to ensure a 100% clean visual grid.
+### 2. Recommendation Engine
+Trained offline on **MovieLens 32M** (32M ratings, 200k users) and served as compact numpy arrays (~12 MB), so the Vercel function needs no ML libraries at runtime. Each request is scored in ~6 ms.
+
+| Stage | Idea it borrows | What it does |
+|---|---|---|
+| Item-to-item CF | Amazon (Linden et al., 2003) | Precomputed top-50 "people who loved X also loved Y" neighbours per title (cosine on implicit preferences, support-shrunk) |
+| Latent taste vector | Netflix (matrix factorisation) | 64-d SVD item embeddings; the session's weighted mean is matched against every title |
+| Content profile | Spotify-style hybrid | Genres + community tags (TF-IDF → SVD) + era, so thin-data titles still get a signal |
+| Session weighting | Spotify recency | Recently opened titles weigh more (decay 0.85); titles in *My List* count 1.5× |
+| Quality prior | IMDb-style Bayesian average | Well-loved titles win ties; titles with < 20 ratings are never recommended |
+| Diversity | Netflix page construction | MMR re-ranking so a row is not six sequels |
+| Cold start | Popular & acclaimed | New visitors get acclaimed, widely-watched titles spread across tastes |
+
+Every recommendation returns a `because` title and `reason`, so it is explainable.
+
+**Offline evaluation** (`python train_models.py --eval`): 3,000 users held out from training; given their 15 most recent loved titles, how many of the next 5 loved titles appear in the top 12.
+
+| Model | Recall@12 | NDCG@12 | Avg rating of recs |
+|---|---|---|---|
+| Popular & acclaimed only | 0.032 | 0.023 | 4.17 / 5 |
+| Previous SVD + title TF-IDF model *(had seen the test users)* | 0.051 | 0.044 | 3.40 / 5 |
+| **Current hybrid engine** | **0.102** | **0.079** | 3.89 / 5 |
+
+Retrain: put the ml-32m CSVs in `backend/data/raw/`, then `pip install -r requirements-train.txt && python train_models.py`.
+
+### 3. Metadata
+* **Posters, overviews, ratings, cast, trailers, where-to-watch**: The Movie Database (TMDB) API, fetched in parallel and cached.
+* **Series**: TMDB popular / search / recommendations.
 
 ---
 
@@ -111,7 +135,7 @@ Cinematiq features a dedicated AI assistant powered by state-of-the-art open-sou
 | **Frontend UI** | ![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB) ![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat-square&logo=vite&logoColor=white) ![TailwindCSS](https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=flat-square&logo=tailwind-css&logoColor=white) ![Framer Motion](https://img.shields.io/badge/Framer_Motion-0055FF?style=flat-square&logo=framer&logoColor=white) |
 | **Backend API** | ![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) ![Flask](https://img.shields.io/badge/Flask-000000?style=flat-square&logo=flask&logoColor=white) |
 | **AI Integration**| ![Hugging Face](https://img.shields.io/badge/Hugging%20Face-FFD21E?style=flat-square&logo=huggingface&logoColor=000) `huggingface_hub` |
-| **Deployment** | ![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white) ![Render](https://img.shields.io/badge/Render-%2346E3B7.svg?style=flat-square&logo=render&logoColor=white) |
+| **Deployment** | ![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white) |
 
 ---
 

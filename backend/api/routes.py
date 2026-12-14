@@ -1,84 +1,92 @@
 from flask import Blueprint, jsonify, request
 from .utils import APIService
 import os
-import requests as req_lib
 
 api_bp = Blueprint('api', __name__)
 
-@api_bp.route('/recommendations', methods=['POST']) # Changed to POST to send session data easily
+def _int_list(values, cap=100):
+    out = []
+    for v in (values or [])[:cap]:
+        try:
+            out.append(int(v))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _clamp(value, default, lo, hi):
+    try:
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+@api_bp.route('/recommendations', methods=['POST'])
 def get_recommendations():
-    data = request.json or {}
-    watched_ids = data.get('watched', []) # List of movieIds
-    limit = data.get('limit', 20)
-    genre = data.get('genre')
-    
+    """
+    Body: {watched: [movieId, ...] most recent first, saved: [movieId, ...],
+           exclude: [movieId, ...], genre: str|null, limit: int}
+    """
+    data = request.get_json(silent=True) or {}
     service = APIService.get_instance()
     try:
-        recs = service.get_recommendations(watched_ids, top_n=limit, genre=genre)
+        recs = service.get_recommendations(
+            _int_list(data.get('watched')),
+            top_n=_clamp(data.get('limit'), 20, 1, 60),
+            genre=data.get('genre') or None,
+            saved_ids=_int_list(data.get('saved')),
+            exclude_ids=_int_list(data.get('exclude')),
+        )
         return jsonify({'status': 'success', 'data': recs})
     except Exception as e:
         return jsonify({'status': 'error', 'message': str(e)}), 500
 
+
 @api_bp.route('/movies', methods=['GET'])
 def get_movies():
-    page = int(request.args.get('page', 1))
-    limit = int(request.args.get('limit', 20))
-    genre = request.args.get('genre')
-    year = request.args.get('year')
-    rating = float(request.args.get('rating', 0))
-    sort_by = request.args.get('sortBy', 'popularity')
-    duration = request.args.get('duration')
-    
-    service = APIService.get_instance()
-    result = service.get_movies(
-        page=page, 
-        limit=limit, 
-        genre=genre, 
-        year=year, 
-        min_rating=rating, 
-        sort_by=sort_by,
-        max_duration=duration
+    try:
+        rating = float(request.args.get('rating', 0) or 0)
+    except ValueError:
+        rating = 0
+    result = APIService.get_instance().get_movies(
+        page=_clamp(request.args.get('page'), 1, 1, 10000),
+        limit=_clamp(request.args.get('limit'), 20, 1, 100),
+        genre=request.args.get('genre') or None,
+        year=request.args.get('year') or None,
+        min_rating=rating,
+        sort_by=request.args.get('sortBy', 'popularity'),
+        max_duration=request.args.get('duration') or None,
     )
-    
     return jsonify({'status': 'success', **result})
+
 
 @api_bp.route('/genres', methods=['GET'])
 def get_genres():
-    service = APIService.get_instance()
-    genres = service.get_genres()
-    return jsonify({'status': 'success', 'data': genres})
+    return jsonify({'status': 'success', 'data': APIService.get_instance().get_genres()})
+
 
 @api_bp.route('/search', methods=['GET'])
 def search_movies():
     query = request.args.get('q', '')
-    if not query:
-        return jsonify({'data': []})
-        
-    service = APIService.get_instance()
-    limit = int(request.args.get('limit', 10))
-    results = service.search_movies(query, limit=limit)
-    return jsonify({'status': 'success', 'data': results})
+    if not query.strip():
+        return jsonify({'status': 'success', 'data': []})
+    limit = _clamp(request.args.get('limit'), 10, 1, 50)
+    return jsonify({'status': 'success', 'data': APIService.get_instance().search_movies(query, limit=limit)})
+
 
 @api_bp.route('/movie/<int:movie_id>', methods=['GET'])
 def get_movie_detail(movie_id):
-    service = APIService.get_instance()
-    movie = service.get_movie_details(movie_id)
+    movie = APIService.get_instance().get_movie_details(movie_id)
     if movie:
         return jsonify({'status': 'success', 'data': movie})
     return jsonify({'status': 'error', 'message': 'Movie not found'}), 404
 
+
 @api_bp.route('/trending', methods=['GET'])
 def get_trending():
-    service = APIService.get_instance()
-    movies = service.get_trending()
-    return jsonify({'status': 'success', 'data': movies})
+    limit = _clamp(request.args.get('limit'), 20, 1, 60)
+    return jsonify({'status': 'success', 'data': APIService.get_instance().get_trending(limit=limit)})
 
-@api_bp.route('/track', methods=['POST'])
-def track_activity():
-    # Stateless tracking - we just acknowledge receipt
-    # In a real deployed version, we might log this to a file or DB for analytics
-    # For this project, we rely on the client sending us their full history for recommendations
-    return jsonify({'status': 'success'})
 
 @api_bp.route('/series', methods=['GET'])
 def get_popular_series():
@@ -118,8 +126,11 @@ def get_season_details(tv_id, season_num):
 def get_movie_videos(movie_id):
     service = APIService.get_instance()
     try:
-        url = f"{service.tmdb_base_url}/movie/{movie_id}/videos"
-        response = req_lib.get(url, headers=service.tmdb_headers, timeout=3)
+        tmdb_id = service.tmdb_id_for(movie_id)
+        if not tmdb_id:
+            raise LookupError(f"no TMDB id for movie {movie_id}")
+        url = f"{service.tmdb_base_url}/movie/{tmdb_id}/videos"
+        response = service.http.get(url, timeout=3)
         if response.status_code == 200:
             results = response.json().get('results', [])
             # Prefer official trailers on YouTube
@@ -138,8 +149,11 @@ def get_movie_videos(movie_id):
 def get_watch_providers(movie_id):
     service = APIService.get_instance()
     try:
-        url = f"{service.tmdb_base_url}/movie/{movie_id}/watch/providers"
-        response = req_lib.get(url, headers=service.tmdb_headers, timeout=3)
+        tmdb_id = service.tmdb_id_for(movie_id)
+        if not tmdb_id:
+            raise LookupError(f"no TMDB id for movie {movie_id}")
+        url = f"{service.tmdb_base_url}/movie/{tmdb_id}/watch/providers"
+        response = service.http.get(url, timeout=3)
         if response.status_code == 200:
             results = response.json().get('results', {})
             # Try IN (India) first, then US

@@ -1,19 +1,10 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { v4 as uuidv4 } from 'uuid';
 
 const SessionContext = createContext();
 
 export const useSession = () => useContext(SessionContext);
 
 export const SessionProvider = ({ children }) => {
-    const [sessionId, setSessionId] = useState(() => {
-        const stored = localStorage.getItem('cinematiq_session_id');
-        if (stored) return stored;
-        const newId = uuidv4();
-        localStorage.setItem('cinematiq_session_id', newId);
-        return newId;
-    });
-
     const [watchedMovies, setWatchedMovies] = useState(() => {
         const stored = localStorage.getItem('cinematiq_watched');
         return stored ? JSON.parse(stored) : [];
@@ -33,20 +24,10 @@ export const SessionProvider = ({ children }) => {
         localStorage.setItem('cinematiq_mylist', JSON.stringify(myList));
     }, [myList]);
 
+    // Most recent first: re-opening a title moves it back to the front,
+    // so the recommender's recency weighting reflects current taste.
     const addToHistory = (movieId) => {
-        setWatchedMovies(prev => {
-            if (prev.includes(movieId)) return prev;
-            const updated = [movieId, ...prev].slice(0, 50); // Keep last 50
-
-            // Fire and forget tracking call
-            fetch('/api/track', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sessionId, movieId, event: 'view' })
-            }).catch(e => console.error("Tracking failed", e));
-
-            return updated;
-        });
+        setWatchedMovies(prev => [movieId, ...prev.filter(id => id !== movieId)].slice(0, 50));
     };
 
     const addToMyList = (movie) => {
@@ -65,7 +46,6 @@ export const SessionProvider = ({ children }) => {
 
     return (
         <SessionContext.Provider value={{
-            sessionId,
             watchedMovies,
             addToHistory,
             myList,
