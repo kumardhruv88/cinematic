@@ -15,6 +15,8 @@ export default {
                 panel: { DEFAULT: '#151718', hi: '#202325' },
                 cream: '#F4F7F6',
                 mute: '#9AA4A6',
+                // The intro screen's original colours
+                accent: { purple: '#7C3AED', cyan: '#06B6D4' },
             },
             fontFamily: {
                 sans: ['Archivo', 'ui-sans-serif', 'system-ui', 'sans-serif'],
