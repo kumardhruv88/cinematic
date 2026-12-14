@@ -21,11 +21,19 @@ def _clamp(value, default, lo, hi):
         return default
 
 
+def _clamp_float(value, lo, hi):
+    """A float in [lo, hi], or None when absent or unparseable."""
+    try:
+        return max(lo, min(hi, float(value)))
+    except (TypeError, ValueError):
+        return None
+
+
 @api_bp.route('/recommendations', methods=['POST'])
 def get_recommendations():
     """
-    Body: {watched: [movieId, ...] most recent first, saved: [movieId, ...],
-           exclude: [movieId, ...], genre: str|null, limit: int}
+    Body: {watched: [movieId, ...] most recent first, saved: [movieId, ...] (likes / watchlist),
+           skipped: [movieId, ...], exclude: [movieId, ...], genre: str|null, limit: int}
     """
     data = request.get_json(silent=True) or {}
     service = APIService.get_instance()
@@ -36,6 +44,7 @@ def get_recommendations():
             genre=data.get('genre') or None,
             saved_ids=_int_list(data.get('saved')),
             exclude_ids=_int_list(data.get('exclude')),
+            skipped_ids=_int_list(data.get('skipped')),
         )
         return jsonify({'status': 'success', 'data': recs})
     except Exception as e:
@@ -65,13 +74,68 @@ def get_genres():
     return jsonify({'status': 'success', 'data': APIService.get_instance().get_genres()})
 
 
+@api_bp.route('/home', methods=['GET'])
+def get_home():
+    """Everything the home page shows, in one response (cached after the first call)."""
+    return jsonify({'status': 'success', 'data': APIService.get_instance().get_home()})
+
+
 @api_bp.route('/search', methods=['GET'])
 def search_movies():
+    """
+    Natural-language search: "korean thrillers", "90s horror", "christopher nolan".
+    Optional explicit filters (override what the text implied):
+      genres=Drama,Crime  year_min=1990  year_max=1999  lang=ko  sort=relevance|rating|newest|oldest|title
+    titles=1 keeps the old behaviour: plain title matches only.
+    """
     query = request.args.get('q', '')
-    if not query.strip():
-        return jsonify({'status': 'success', 'data': []})
-    limit = _clamp(request.args.get('limit'), 10, 1, 50)
-    return jsonify({'status': 'success', 'data': APIService.get_instance().search_movies(query, limit=limit)})
+    service = APIService.get_instance()
+    limit = _clamp(request.args.get('limit'), 24, 1, 120)
+    if request.args.get('titles') == '1':
+        return jsonify({'status': 'success', 'data': service.search_movies(query, limit=limit)})
+    genres = [g for g in (request.args.get('genres') or '').split(',') if g]
+    result = service.run_search(
+        query,
+        genres=genres or None,
+        year_min=_clamp(request.args.get('year_min'), None, 1870, 2100) if request.args.get('year_min') else None,
+        year_max=_clamp(request.args.get('year_max'), None, 1870, 2100) if request.args.get('year_max') else None,
+        lang=request.args.get('lang') or None,
+        sort=request.args.get('sort', 'relevance'),
+        limit=limit,
+        facets=request.args.get('facets', '1') != '0',
+        runtime_max=_clamp(request.args.get('runtime_max'), None, 30, 600) if request.args.get('runtime_max') else None,
+        min_rating=_clamp_float(request.args.get('min_rating'), 1, 10),
+    )
+    return jsonify({'status': 'success', **result})
+
+
+@api_bp.route('/suggest', methods=['GET'])
+def suggest():
+    q = request.args.get('q', '')
+    return jsonify({'status': 'success', **APIService.get_instance().suggest(q)})
+
+
+@api_bp.route('/discover', methods=['POST'])
+def discover():
+    """Describe a mood: "something uplifting under two hours", "like Interstellar but more emotional"."""
+    data = request.get_json(silent=True) or {}
+    q = (data.get('q') or '').strip()[:300]
+    if not q:
+        return jsonify({'status': 'success', 'data': [], 'chips': [], 'relaxed': [], 'total': 0})
+    return jsonify({'status': 'success', **APIService.get_instance().discover(q, limit=_clamp(data.get('limit'), 24, 1, 60))})
+
+
+@api_bp.route('/categories', methods=['GET'])
+def categories():
+    return jsonify({'status': 'success', 'data': APIService.get_instance().categories()})
+
+
+@api_bp.route('/similar/<int:movie_id>', methods=['GET'])
+def similar(movie_id):
+    result = APIService.get_instance().get_similar(movie_id, limit=_clamp(request.args.get('limit'), 24, 1, 48))
+    if result is None:
+        return jsonify({'status': 'error', 'message': 'No matches for this film'}), 404
+    return jsonify({'status': 'success', **result})
 
 
 @api_bp.route('/movie/<int:movie_id>', methods=['GET'])

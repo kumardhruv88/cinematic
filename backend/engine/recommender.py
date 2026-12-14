@@ -54,14 +54,20 @@ class RecommendationEngine:
             return cls({k: z[k] for k in z.files})
 
     # ------------------------------------------------------------------ public
-    def recommend(self, history, top_n=20, genre=None, saved=None, exclude=None):
+    SKIP_PENALTY = 0.35    # how hard to push away films close to ones you skipped
+
+    def recommend(self, history, top_n=20, genre=None, saved=None, exclude=None, skipped=None):
         """
         history: movieIds, most recent first (what the visitor opened).
-        saved:   movieIds in the visitor's list (stronger positive signal).
+        saved:   movieIds liked / in the visitor's list (stronger positive signal).
+        skipped: movieIds the visitor said "not for me" to (excluded, and their
+                 closest look-alikes are pushed down).
         Returns [{'movieId', 'score', 'because', 'reason'}].
         """
         hist_idx, hist_w = self._session(history, saved)
-        mask = self._candidate_mask(genre, exclude, hist_idx)
+        skip_idx = np.array([i for i in (self.index.get(self._as_int(m)) for m in skipped or []) if i is not None],
+                            dtype=np.int64)
+        mask = self._candidate_mask(genre, list(exclude or []) + list(skipped or []), hist_idx)
 
         if len(hist_idx) == 0:
             return self._cold_start(mask, top_n, genre)
@@ -74,6 +80,9 @@ class RecommendationEngine:
 
         rel = self.W_KNN * knn + self.W_EMB * emb_s + self.W_CONTENT * content_s
         score = rel * (self.QUALITY_FLOOR + (1.0 - self.QUALITY_FLOOR) * self.quality)
+        if len(skip_idx):
+            near_skip = np.clip((self.emb @ self.emb[skip_idx].T).max(axis=1), 0.0, None)
+            score = score * (1.0 - self.SKIP_PENALTY * near_skip ** 2)
         score[~mask] = -np.inf
 
         picks = self._rerank(score, top_n)

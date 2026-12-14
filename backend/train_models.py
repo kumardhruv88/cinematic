@@ -210,6 +210,10 @@ def content_features(raw, cat):
     tag_movies = tags.groupby('tag')['movieId'].nunique()
     vocab = tag_movies[tag_movies >= 10].index
     tags = tags[tags['tag'].isin(vocab)]
+    # Top tags per film (by how many people applied them) - shown and searched by the site
+    per_film = tags.groupby(['movieId', 'tag']).size().rename('n').reset_index()
+    per_film = per_film[per_film['n'] >= 2].sort_values(['movieId', 'n'], ascending=[True, False])
+    top_tags = per_film.groupby('movieId')['tag'].apply(lambda t: '|'.join(t.head(12)))
     tcol = pd.Series(np.arange(len(vocab)), index=vocab)
     T = sparse.csr_matrix(
         (np.ones(len(tags), dtype=np.float32),
@@ -226,7 +230,7 @@ def content_features(raw, cat):
     Gn = G / np.maximum(np.linalg.norm(G, axis=1, keepdims=True), 1e-9)
     content = np.hstack([0.65 * Gn, 0.65 * tag_vec, 0.35 * D])
     content /= np.maximum(np.linalg.norm(content, axis=1, keepdims=True), 1e-9)
-    return content.astype(np.float32), G.astype(bool), genre_names
+    return content.astype(np.float32), G.astype(bool), genre_names, top_tags
 
 
 def scaled(x, lo_q=0.0, hi_q=1.0):
@@ -247,7 +251,7 @@ def build_arrays(R, raw, cat, row_mask=None):
     del X
     gc.collect()
     log("Content features (genres + tags + era)")
-    content, genre_matrix, genre_names = content_features(raw, cat)
+    content, genre_matrix, genre_names, top_tags = content_features(raw, cat)
     return {
         'movie_ids': cat['movieId'].to_numpy(np.int32),
         'emb': emb.astype(np.float16),
@@ -259,6 +263,7 @@ def build_arrays(R, raw, cat, row_mask=None):
         'trend': scaled(np.log1p(cat['recent'].to_numpy()), 0.0, 1.0),
         'genre_names': np.array(genre_names),
         'genre_matrix': genre_matrix,
+        '_top_tags': top_tags,
     }
 
 
@@ -362,12 +367,14 @@ def main():
     del R
     os.makedirs(Config.MODEL_DIR, exist_ok=True)
     os.makedirs(Config.PROCESSED_DATA_DIR, exist_ok=True)
+    top_tags = arrays.pop('_top_tags')
     np.savez_compressed(os.path.join(Config.MODEL_DIR, 'engine.npz'), **arrays)
 
     out = movies.rename(columns={'count': 'vote_count'})
+    out['tags'] = out['movieId'].map(top_tags).fillna('')
     out['ml_rating'] = out['mean'].round(2)
     out = out[['movieId', 'display_title', 'title', 'year', 'genres', 'tmdbId', 'imdbId',
-               'vote_count', 'ml_rating', 'bayes', 'recent']]
+               'vote_count', 'ml_rating', 'bayes', 'recent', 'tags']]
     out['bayes'] = out['bayes'].round(3)
     out.to_csv(os.path.join(Config.PROCESSED_DATA_DIR, 'movies.csv.gz'), index=False, compression='gzip')
     log("Artifacts written: data/models/engine.npz, data/processed/movies.csv.gz")

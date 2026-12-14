@@ -1,299 +1,101 @@
-import React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { getJSON, postJSON } from '../lib/api';
 import { useSession } from '../context/SessionContext';
-import HeroSection from '../components/hero/HeroSection';
-import Container from '../components/layout/Container';
-import MovieCard from '../components/movie/MovieCard';
-import Carousel from '../components/layout/Carousel';
-import { motion } from 'framer-motion';
+import MatchSearch from '../components/home/MatchSearch';
+import HeroRail from '../components/home/HeroRail';
+import Collections from '../components/home/Collections';
+import Shelf from '../components/layout/Shelf';
+import PosterCard from '../components/movie/PosterCard';
+import { RowSkeleton } from '../components/layout/PosterGrid';
 
-// Section that only renders if it has content (or is loading)
-const Section = ({ title, movies = [], layout = 'grid', headerAction, children, isLoading }) => {
-    if (!isLoading && movies.length === 0 && !children) return null;
-
-    return (
-        <section className="py-7">
-            <Container>
-                <div className="flex justify-between items-center mb-5">
-                    {/* Section heading — matches deployed: text-2xl bold, left purple bar */}
-                    <h2 className="text-2xl font-bold text-white relative pl-4">
-                        <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-gradient-to-b from-[#7C3AED] to-[#22d3ee] rounded-full" />
-                        {title}
-                    </h2>
-                    <div className="flex items-center gap-4">
-                        {headerAction}
-                        <a href="#" className="text-[#22d3ee] hover:text-white transition-colors text-sm font-medium">View All</a>
-                    </div>
-                </div>
-
-                {children}
-
-                {isLoading ? (
-                    <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-                        {Array(6).fill(null).map((_, i) => (
-                            <div key={i} className="aspect-[2/3] bg-white/5 rounded-lg animate-pulse" />
-                        ))}
-                    </div>
-                ) : layout === 'grid' ? (
-                    <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-                        {movies.map((movie, index) => (
-                            <motion.div
-                                key={movie.movieId}
-                                initial={{ opacity: 0, y: 15 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: true }}
-                                transition={{ delay: index * 0.04 }}
-                            >
-                                <MovieCard movie={movie} />
-                            </motion.div>
-                        ))}
-                    </div>
-                ) : (
-                    <Carousel movies={movies} />
-                )}
-            </Container>
-        </section>
-    );
-};
+export const useHome = () => useQuery({
+    queryKey: ['home'],
+    queryFn: () => getJSON('/api/home').then(d => d.data),
+    staleTime: 6 * 60 * 60 * 1000,
+});
 
 const Home = () => {
-    const { watchedMovies, myList } = useSession();
-    // Saved movies (not series — those live in a different ID space) are a strong taste signal
-    const savedMovieIds = myList.filter(m => m.type !== 'tv').map(m => m.movieId);
-    const [selectedGenre, setSelectedGenre] = React.useState(null);
-    const [isFilterOpen, setIsFilterOpen] = React.useState(false);
+    const navigate = useNavigate();
+    const { tasteActive, recBody } = useSession();
+    const [genre, setGenre] = useState('');
+    const { data: home, isError, refetch } = useHome();
 
-    // Fetch Genres
-    const { data: genresData } = useQuery({
-        queryKey: ['genres'],
-        queryFn: async () => {
-            const res = await fetch('/api/genres');
-            return res.json();
-        },
-        staleTime: Infinity,
+    const { data: recs, isFetching: recsLoading } = useQuery({
+        queryKey: ['recommendations', recBody, genre],
+        queryFn: () => postJSON('/api/recommendations', { ...recBody, genre: genre || null, limit: 24 }).then(d => d.data || []),
+        enabled: tasteActive,
+        staleTime: 10 * 60 * 1000,
+        placeholderData: keepPreviousData,
     });
-    const genres = genresData?.data || [];
 
-    // Fetch Trending
-    const { data: trendingData, isLoading: trendingLoading } = useQuery({
-        queryKey: ['trending'],
-        queryFn: async () => {
-            const res = await fetch('/api/trending');
-            return res.json();
-        },
+    const { data: trending } = useQuery({
+        queryKey: ['trending', 20],
+        queryFn: () => getJSON('/api/trending?limit=20').then(d => d.data || []),
         staleTime: 60 * 60 * 1000,
     });
 
-    // Fetch Recommendations
-    const { data: recData, isLoading: recLoading } = useQuery({
-        queryKey: ['recommendations', watchedMovies, savedMovieIds, selectedGenre],
-        queryFn: async () => {
-            const res = await fetch('/api/recommendations', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    watched: watchedMovies,
-                    saved: savedMovieIds,
-                    limit: 20,
-                    genre: selectedGenre
-                })
-            });
-            return res.json();
-        },
-        staleTime: 60 * 60 * 1000,
-        enabled: true,
-        keepPreviousData: true
-    });
+    if (isError) {
+        return (
+            <section className="panel p-6 md:p-10">
+                <h1 className="display text-[44px] md:text-[72px]">Can’t reach the catalogue</h1>
+                <p className="mt-4 max-w-[56ch] text-cream/70">The API didn’t answer. If you’re running locally, start the Flask backend on port 5000.</p>
+                <button type="button" className="pill pill-cream mt-6" onClick={() => refetch()}>Try again</button>
+            </section>
+        );
+    }
 
-    // Fetch Action Movies
-    const { data: actionData, isLoading: actionLoading } = useQuery({
-        queryKey: ['movies', 'Action'],
-        queryFn: async () => {
-            const res = await fetch('/api/movies?genre=Action&limit=24&sortBy=popularity');
-            return res.json();
-        },
-        staleTime: 60 * 60 * 1000,
-    });
-
-    // Fetch Romance Movies
-    const { data: romanceData, isLoading: romanceLoading } = useQuery({
-        queryKey: ['movies', 'Romance'],
-        queryFn: async () => {
-            const res = await fetch('/api/movies?genre=Romance&limit=24&sortBy=popularity');
-            return res.json();
-        },
-        staleTime: 60 * 60 * 1000,
-    });
-
-    // Fetch Comedy Movies
-    const { data: comedyData, isLoading: comedyLoading } = useQuery({
-        queryKey: ['movies', 'Comedy'],
-        queryFn: async () => {
-            const res = await fetch('/api/movies?genre=Comedy&limit=24&sortBy=popularity');
-            return res.json();
-        },
-        staleTime: 60 * 60 * 1000,
-    });
-
-    // Fetch War Movies
-    const { data: warData, isLoading: warLoading } = useQuery({
-        queryKey: ['movies', 'War'],
-        queryFn: async () => {
-            const res = await fetch('/api/movies?genre=War&limit=24&sortBy=popularity');
-            return res.json();
-        },
-        staleTime: 60 * 60 * 1000,
-    });
-
-    // Fetch Drama Movies
-    const { data: dramaData, isLoading: dramaLoading } = useQuery({
-        queryKey: ['movies', 'Drama'],
-        queryFn: async () => {
-            const res = await fetch('/api/movies?genre=Drama&limit=24&sortBy=popularity');
-            return res.json();
-        },
-        staleTime: 60 * 60 * 1000,
-    });
-
-    // Fetch Sci-Fi Movies
-    const { data: scifiData, isLoading: scifiLoading } = useQuery({
-        queryKey: ['movies', 'Sci-Fi'],
-        queryFn: async () => {
-            const res = await fetch('/api/movies?genre=Sci-Fi&limit=24&sortBy=popularity');
-            return res.json();
-        },
-        staleTime: 60 * 60 * 1000,
-    });
-
-    // Fetch Thriller Movies
-    const { data: thrillerData, isLoading: thrillerLoading } = useQuery({
-        queryKey: ['movies', 'Thriller'],
-        queryFn: async () => {
-            const res = await fetch('/api/movies?genre=Thriller&limit=24&sortBy=popularity');
-            return res.json();
-        },
-        staleTime: 60 * 60 * 1000,
-    });
-
-    // All movies — filter only that they exist (allow missing posters, card shows placeholder)
-    const hasPoster    = (m) => m && m.posterPath && typeof m.posterPath === 'string' && m.posterPath.startsWith('http');
-    const validMovie   = (m) => m && m.movieId && m.title;
-
-    const trending      = Array.isArray(trendingData?.data)  ? trendingData.data.filter(hasPoster)  : [];
-    const recommended   = Array.isArray(recData?.data)       ? recData.data.filter(hasPoster)       : [];
-    const actionMovies  = Array.isArray(actionData?.data)    ? actionData.data.filter(validMovie)   : [];
-    const romanceMovies = Array.isArray(romanceData?.data)   ? romanceData.data.filter(validMovie)  : [];
-    const comedyMovies  = Array.isArray(comedyData?.data)    ? comedyData.data.filter(validMovie)   : [];
-    const warMovies     = Array.isArray(warData?.data)       ? warData.data.filter(validMovie)      : [];
-    const dramaMovies   = Array.isArray(dramaData?.data)     ? dramaData.data.filter(validMovie)    : [];
-    const scifiMovies   = Array.isArray(scifiData?.data)     ? scifiData.data.filter(validMovie)    : [];
-    const thrillerMovies= Array.isArray(thrillerData?.data)  ? thrillerData.data.filter(validMovie) : [];
-
-    // New Releases: sort trending by year desc
-    const newReleases = [...trending].sort((a, b) => (b.year || 0) - (a.year || 0));
+    const genres = home?.rows?.map(r => r.genre) || [];
+    const firstReason = recs?.find(r => r.because)?.because?.title;
+    const genreSelect = (
+        <select value={genre} onChange={(e) => setGenre(e.target.value)} aria-label="Filter recommendations by genre"
+            className="pill pill-ghost bg-transparent appearance-none pr-4 cursor-pointer [&>option]:text-ink">
+            <option value="">All genres</option>
+            {genres.map(g => <option key={g} value={g}>{g}</option>)}
+        </select>
+    );
 
     return (
-        <div className="bg-[#0A0E27] min-h-screen pb-20">
-            <HeroSection />
+        <div className="space-y-1.5 md:space-y-2.5">
+            <MatchSearch tryFilms={home?.try || []} />
 
-            {/* All genre sections below hero */}
-            {/* Recommended For You with genre filter */}
-            <section className="py-7">
-                <Container>
-                    <div className="flex justify-between items-center mb-5">
-                        {/* Heading — matches deployed text-2xl bold */}
-                        <h2 className="text-2xl font-bold text-white relative pl-4">
-                            <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-gradient-to-b from-[#7C3AED] to-[#22d3ee] rounded-full" />
-                            {selectedGenre ? `Recommended · ${selectedGenre}` : 'Recommended For You'}
-                        </h2>
-                        <div className="flex items-center gap-4">
-                            {/* Filter button — matches deployed purple filled style */}
-                            <button
-                                onClick={() => setIsFilterOpen(!isFilterOpen)}
-                                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                                    isFilterOpen
-                                        ? 'bg-[#7C3AED] text-white'
-                                        : 'bg-white/5 border border-white/10 text-gray-300 hover:text-white'
-                                }`}
-                            >
-                                Filter
-                                <div className={`w-2 h-2 rounded-full ${selectedGenre ? 'bg-[#22d3ee]' : 'bg-gray-500'}`} />
-                            </button>
-                            <a href="#" className="text-[#22d3ee] hover:text-white transition-colors text-sm font-medium">View All</a>
-                        </div>
-                    </div>
+            {home ? <HeroRail films={home.hero} />
+                : <div className="h-[min(78vh,680px)] min-h-[460px] rounded-[24px] bg-panel animate-pulse" aria-label="Loading" />}
 
-                    {/* Genre filter pills — rounded-full, matches deployed */}
-                    <div className="overflow-hidden">
-                        <motion.div
-                            initial={false}
-                            animate={{ height: isFilterOpen ? 'auto' : 0, opacity: isFilterOpen ? 1 : 0 }}
-                            transition={{ duration: 0.25, ease: 'easeInOut' }}
-                        >
-                            <div className="bg-[#111827] border border-white/8 rounded-xl p-4 mb-5">
-                                <div className="flex flex-wrap gap-2">
-                                    <button
-                                        onClick={() => setSelectedGenre(null)}
-                                        className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all ${
-                                            selectedGenre === null
-                                                ? 'bg-[#22d3ee] text-black'
-                                                : 'bg-white/5 border border-white/10 text-gray-400 hover:text-white hover:border-white/30'
-                                        }`}
-                                    >
-                                        All Genres
-                                    </button>
-                                    {genres.map(genre => (
-                                        <button
-                                            key={genre}
-                                            onClick={() => setSelectedGenre(selectedGenre === genre ? null : genre)}
-                                            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all ${
-                                                selectedGenre === genre
-                                                    ? 'bg-[#22d3ee] text-black'
-                                                    : 'bg-white/5 border border-white/10 text-gray-400 hover:text-white hover:border-white/30'
-                                            }`}
-                                        >
-                                            {genre}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-                        </motion.div>
-                    </div>
+            {tasteActive ? (
+                <Shelf id="for-you" title="For you" accent="text-lime"
+                    aside={firstReason ? `Because you loved ${firstReason}` : 'Learned from what you love'}
+                    controls={genreSelect} onShowAll={() => navigate('/taste')}>
+                    {recs && !recsLoading ? recs.map(m => (
+                        <PosterCard key={m.movieId} movie={m} note={m.because ? `Because: ${m.because.title}` : undefined} />
+                    )) : <RowSkeleton />}
+                    {recs && recs.length === 0 && <p className="text-cream/60 py-10">Nothing in this genre yet — try another.</p>}
+                </Shelf>
+            ) : (
+                <Shelf id="for-you" title="Recommended" aside="Highest rated across 32M ratings"
+                    controls={<span className="hidden xl:inline mr-2 text-[13px] text-cream/60">Love a few films and this shelf becomes yours</span>}
+                    onShowAll={() => navigate('/top50')}>
+                    {home ? home.top50.slice(0, 24).map((m, i) => <PosterCard key={m.movieId} movie={m} badge={i < 10 ? i + 1 : undefined} />)
+                        : <RowSkeleton />}
+                </Shelf>
+            )}
 
-                    {recLoading ? (
-                        <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-                            {Array(6).fill(null).map((_, i) => (
-                                <div key={i} className="aspect-[2/3] bg-white/5 rounded-lg animate-pulse" />
-                            ))}
-                        </div>
-                    ) : (
-                        <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-                            {recommended.map((movie, index) => (
-                                <motion.div
-                                    key={movie.movieId}
-                                    initial={{ opacity: 0, y: 15 }}
-                                    whileInView={{ opacity: 1, y: 0 }}
-                                    viewport={{ once: true }}
-                                    transition={{ delay: index * 0.04 }}
-                                >
-                                    <MovieCard movie={movie} />
-                                </motion.div>
-                            ))}
-                        </div>
-                    )}
-                </Container>
-            </section>
+            <Collections collections={home?.collections} />
 
-            {/* Genre Sections — all render if data exists */}
-            <Section title="Trending Now"         movies={trending}       layout="carousel" isLoading={trendingLoading} />
-            <Section title="Action Packed"         movies={actionMovies}   layout="carousel" isLoading={actionLoading}   />
-            <Section title="Comedy Picks"          movies={comedyMovies}   layout="carousel" isLoading={comedyLoading}   />
-            <Section title="Romantic Favorites"    movies={romanceMovies}  layout="carousel" isLoading={romanceLoading}  />
-            <Section title="Sci-Fi & Space"        movies={scifiMovies}    layout="carousel" isLoading={scifiLoading}    />
-            <Section title="Thriller & Suspense"   movies={thrillerMovies} layout="carousel" isLoading={thrillerLoading} />
-            <Section title="War & Epic Battles"    movies={warMovies}      layout="carousel" isLoading={warLoading}      />
-            <Section title="Drama Masterpieces"    movies={dramaMovies}    layout="carousel" isLoading={dramaLoading}    />
-            <Section title="New Releases"          movies={newReleases}    layout="carousel" isLoading={trendingLoading} />
+            {trending?.length ? (
+                <Shelf title="Trending now" aside="Watched most, lately" onShowAll={() => navigate('/trending')}>
+                    {trending.map(m => <PosterCard key={m.movieId} movie={m} />)}
+                </Shelf>
+            ) : null}
+
+            {home?.rows?.map(r => (
+                <Shelf key={r.genre} title={r.genre} aside={`${r.count.toLocaleString()} films`}
+                    onShowAll={() => navigate(`/search?genres=${encodeURIComponent(r.genre)}`)}
+                    className="[content-visibility:auto] [contain-intrinsic-size:auto_460px]">
+                    {r.items.map(m => <PosterCard key={m.movieId} movie={m} />)}
+                </Shelf>
+            ))}
         </div>
     );
 };

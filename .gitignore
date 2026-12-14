@@ -40,3 +40,4 @@ backend/data/raw/*.csv
 
 # API Keys (Double check!)
 # config.py - Removed to allow deployment (User should use Env Vars in production ideally)
+backend/data/raw/tmdb_cache.jsonl

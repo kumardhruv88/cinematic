@@ -1,3 +1,4 @@
+import datetime
 import os
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -10,17 +11,37 @@ from urllib3.util.retry import Retry
 
 from config import Config
 from engine import RecommendationEngine
+from engine.discover import CatalogSearch, LANG_NAMES
 
 TMDB_IMG = "https://image.tmdb.org/t/p"
-MIN_BROWSE_VOTES = 20   # browse rows / search ranking ignore titles with too few ratings
+MIN_VOTES = 20   # a title needs this many MovieLens ratings to be browsable / recommendable
+
+# Editorial collections: each one is a real search, shown as a cover tile.
+COLLECTIONS = [
+    {'id': 'korean-thrillers', 'title': 'Korean thrillers', 'q': 'korean thrillers', 'look': 'ember'},
+    {'id': 'mind-bending', 'title': 'Mind-bending', 'q': 'mind-bending', 'look': 'smear'},
+    {'id': 'nolan', 'title': 'Christopher Nolan', 'q': 'christopher nolan', 'look': 'ink'},
+    {'id': 'feel-good', 'title': 'Feel-good nights', 'q': 'feel good', 'look': 'citrus'},
+    {'id': 'ghibli', 'title': 'Studio Ghibli', 'q': 'studio ghibli', 'look': 'smear'},
+    {'id': 'horror', 'title': 'The best horror', 'genres': ['Horror'], 'sort': 'rating', 'look': 'blood'},
+    {'id': '80s-sci-fi', 'title': '80s sci-fi', 'q': '80s sci-fi', 'look': 'lagoon'},
+    {'id': 'heist', 'title': 'Heist night', 'q': 'heist', 'look': 'ember'},
+    {'id': 'hindi', 'title': 'Hindi cinema', 'lang': 'hi', 'sort': 'rating', 'look': 'citrus'},
+    {'id': 'french', 'title': 'French cinema', 'lang': 'fr', 'sort': 'rating', 'look': 'paper'},
+]
+TRY_TITLES = ['Inception', 'Parasite', 'Spirited Away', 'Heat', 'Before Sunrise', 'Mad Max: Fury Road']
+
+
+def _split(v):
+    return [x for x in str(v or '').split('|') if x]
 
 
 class APIService:
     _instance = None
 
     def __init__(self):
-        self.movies_df = pd.DataFrame()
         self.engine = None
+        self.search = None
         self.tmdb_base_url = "https://api.themoviedb.org/3"
         self.tmdb_headers = {
             "accept": "application/json",
@@ -33,6 +54,7 @@ class APIService:
                       allowed_methods=('GET',))
         self.http.mount('https://', HTTPAdapter(max_retries=retry, pool_maxsize=20))
         self.http.headers.update(self.tmdb_headers)
+        self._home = None
 
     @classmethod
     def get_instance(cls):
@@ -41,43 +63,84 @@ class APIService:
             cls._instance.initialize()
         return cls._instance
 
+    # ---------------------------------------------------------------- loading
     def initialize(self):
-        catalog_path = os.path.join(Config.PROCESSED_DATA_DIR, 'movies.csv.gz')
-        df = pd.read_csv(catalog_path, keep_default_na=False, na_values={'bayes': [''], 'ml_rating': ['']})
-        df['genres'] = df['genres'].map(lambda g: [x for x in str(g).split('|') if x])
-        df['search_key'] = (df['display_title'] + ' ' + df['title']).str.lower()
-        self.movies_df = df.set_index('movieId', drop=False)
-        self.genres = sorted({g for gs in df['genres'] for g in gs})
+        read = dict(keep_default_na=False, na_values={'bayes': [''], 'ml_rating': ['']})
+        movies = pd.read_csv(os.path.join(Config.PROCESSED_DATA_DIR, 'movies.csv.gz'), **read)
+        tmdb_path = os.path.join(Config.PROCESSED_DATA_DIR, 'tmdb.csv.gz')
+        if os.path.exists(tmdb_path):
+            tmdb = pd.read_csv(tmdb_path, keep_default_na=False).drop(columns=['tmdbId'], errors='ignore')
+            movies = movies.merge(tmdb, on='movieId', how='left')
+        for col in ('poster', 'backdrop', 'lang', 'countries', 'overview', 'directors', 'cast', 'keywords', 'release'):
+            if col not in movies:
+                movies[col] = ''
+            movies[col] = movies[col].fillna('').astype(str)
+        for col in ('runtime', 'tmdb_rating', 'tmdb_votes'):
+            if col not in movies:
+                movies[col] = 0
+            movies[col] = pd.to_numeric(movies[col], errors='coerce').fillna(0)
+        movies['runtime'] = movies['runtime'].astype(int)
+        movies['genres'] = movies['genres'].map(_split)
+        movies['search_key'] = (movies['display_title'] + ' ' + movies['title']).str.lower()
+        movies['popscore'] = (np.log1p(movies['vote_count']) + 0.6 * np.log1p(movies['recent'])) * movies['bayes']
+        self.all_movies = movies.set_index('movieId', drop=False)
 
-        engine_path = os.path.join(Config.MODEL_DIR, 'engine.npz')
+        cat = movies[movies['vote_count'] >= MIN_VOTES].reset_index(drop=True)
+        self.catalog = cat.set_index('movieId', drop=False)
+        self.genres = sorted({g for gs in cat['genres'] for g in gs})
+
         try:
-            self.engine = RecommendationEngine.load(engine_path)
+            self.engine = RecommendationEngine.load(os.path.join(Config.MODEL_DIR, 'engine.npz'))
         except Exception as e:
             print(f"Recommendation engine unavailable ({e}); falling back to popularity.")
+        self.search = CatalogSearch(cat, self.engine)
+        self.genre_counts = {g: int(self.search.genre_mask[g].sum()) for g in self.genres}
 
-    # ------------------------------------------------------------- records
-    def _record(self, movie_id):
-        """Base record for a movie in the shape the frontend expects."""
-        row = self.movies_df.loc[movie_id]
-        ml = float(row['ml_rating'] or 0)
-        return {
+    # ---------------------------------------------------------------- records
+    def _rating(self, row):
+        """Out of 10: TMDB's when it has enough votes, else the MovieLens average doubled."""
+        if row['tmdb_votes'] >= 50 and row['tmdb_rating']:
+            return round(float(row['tmdb_rating']), 1)
+        if row['vote_count'] >= MIN_VOTES and row['ml_rating']:
+            return round(float(row['ml_rating']) * 2, 1)
+        return None
+
+    def _record(self, movie_id, full=False):
+        row = self.all_movies.loc[movie_id]
+        rec = {
             'movieId': int(row['movieId']),
             'title': row['display_title'],
             'year': int(row['year']) or None,
             'genres': list(row['genres']),
             'tmdbId': int(row['tmdbId']),
-            'vote_count': int(row['vote_count']),
-            # Fallback rating on a 10-point scale until TMDB's arrives
-            'rating': round(ml * 2, 1) if row['vote_count'] >= MIN_BROWSE_VOTES else None,
+            'rating': self._rating(row),
+            'ratingCount': int(row['vote_count']),
+            'runtime': int(row['runtime']) or None,
+            'posterPath': f"{TMDB_IMG}/w342{row['poster']}" if row['poster'] else None,
+            'backdropPath': f"{TMDB_IMG}/w1280{row['backdrop']}" if row['backdrop'] else None,
+            'directors': _split(row['directors']),
+            'lang': row['lang'] or None,
+            'description': row['overview'] or None,
         }
+        if full:
+            rec['tags'] = _split(row['tags'])[:10]
+            rec['keywords'] = _split(row['keywords'])[:12]
+            rec['cast'] = _split(row['cast'])
+            rec['language'] = LANG_NAMES.get(row['lang'], row['lang'].upper()) if row['lang'] else None
+            rec['countries'] = _split(row['countries'])
+            if row['poster']:
+                rec['posterPath'] = f"{TMDB_IMG}/w500{row['poster']}"
+            if row['backdrop']:
+                rec['backdropOriginal'] = f"{TMDB_IMG}/original{row['backdrop']}"
+        return rec
+
+    def _records(self, movie_ids, full=False):
+        return [self._record(m, full) for m in movie_ids if m in self.all_movies.index]
 
     def tmdb_id_for(self, movie_id):
-        if movie_id in self.movies_df.index:
-            return int(self.movies_df.at[movie_id, 'tmdbId']) or None
+        if movie_id in self.all_movies.index:
+            return int(self.all_movies.at[movie_id, 'tmdbId']) or None
         return None
-
-    def _records(self, movie_ids):
-        return [self._record(m) for m in movie_ids if m in self.movies_df.index]
 
     @lru_cache(maxsize=4000)
     def fetch_tmdb_data(self, tmdb_id):
@@ -87,51 +150,46 @@ class APIService:
             res = self.http.get(f"{self.tmdb_base_url}/movie/{tmdb_id}", timeout=3)
             if res.status_code == 200:
                 d = res.json()
-                return {
-                    'poster_path': d.get('poster_path'),
-                    'backdrop_path': d.get('backdrop_path'),
-                    'overview': d.get('overview'),
-                    'vote_average': d.get('vote_average'),
-                    'vote_count': d.get('vote_count'),
-                    'runtime': d.get('runtime'),
-                }
+                return {k: d.get(k) for k in ('poster_path', 'backdrop_path', 'overview', 'vote_average',
+                                              'vote_count', 'runtime')}
         except requests.RequestException:
             pass
         return {}
 
     def enrich_movie(self, movie):
+        """Only titles the offline ingest missed need a live TMDB call."""
+        if movie.get('posterPath') and movie.get('description') and movie.get('runtime'):
+            return movie
         tmdb = self.fetch_tmdb_data(movie.get('tmdbId'))
-        if tmdb.get('poster_path'):
-            movie['posterPath'] = f"{TMDB_IMG}/w500{tmdb['poster_path']}"
-        if tmdb.get('backdrop_path'):
+        if tmdb.get('poster_path') and not movie.get('posterPath'):
+            movie['posterPath'] = f"{TMDB_IMG}/w342{tmdb['poster_path']}"
+        if tmdb.get('backdrop_path') and not movie.get('backdropPath'):
             movie['backdropPath'] = f"{TMDB_IMG}/w1280{tmdb['backdrop_path']}"
-        if tmdb.get('overview'):
+        if tmdb.get('overview') and not movie.get('description'):
             movie['description'] = tmdb['overview']
-        if tmdb.get('vote_average') and (tmdb.get('vote_count') or 0) >= 50:
-            movie['rating'] = round(float(tmdb['vote_average']), 1)
-        if tmdb.get('runtime'):
+        if tmdb.get('runtime') and not movie.get('runtime'):
             movie['runtime'] = tmdb['runtime']
+        if tmdb.get('vote_average') and (tmdb.get('vote_count') or 0) >= 50 and not movie.get('rating'):
+            movie['rating'] = round(float(tmdb['vote_average']), 1)
         return movie
 
     def enrich_movies_parallel(self, movies):
         return list(self.executor.map(self.enrich_movie, movies)) if movies else []
 
-    def _enriched_with_posters(self, items, limit):
-        """Enrich ranked items and keep the first `limit` that have a poster."""
+    def _with_posters(self, items, limit):
         enriched = self.enrich_movies_parallel(items)
         return [m for m in enriched if m.get('posterPath')][:limit]
 
     # ------------------------------------------------------- recommendations
-    def get_recommendations(self, watched_ids, top_n=20, genre=None, saved_ids=None, exclude_ids=None):
+    def get_recommendations(self, watched_ids, top_n=20, genre=None, saved_ids=None, exclude_ids=None, skipped_ids=None):
         if self.engine is None:
             return self.get_trending(limit=top_n, genre=genre)
-
-        ranked = self.engine.recommend(
-            watched_ids, top_n=top_n + 10, genre=genre, saved=saved_ids, exclude=exclude_ids)
-        titles = self.movies_df['display_title']
+        ranked = self.engine.recommend(watched_ids, top_n=top_n + 10, genre=genre, saved=saved_ids,
+                                       exclude=exclude_ids, skipped=skipped_ids)
+        titles = self.all_movies['display_title']
         items = []
         for r in ranked:
-            if r['movieId'] not in self.movies_df.index:
+            if r['movieId'] not in self.all_movies.index:
                 continue
             rec = self._record(r['movieId'])
             rec['score'] = r['score']
@@ -139,68 +197,229 @@ class APIService:
             if r['because'] in titles.index:
                 rec['because'] = {'movieId': r['because'], 'title': titles.loc[r['because']]}
             items.append(rec)
-        return self._enriched_with_posters(items, top_n)
+        return self._with_posters(items, top_n)
+
+    def get_similar(self, movie_id, limit=24):
+        """The match stage: neighbours of one film, each with a match % and reasons."""
+        if self.engine is None or movie_id not in self.engine.index:
+            return None
+        i = self.engine.index[movie_id]
+        ranked = self.engine.recommend([movie_id], top_n=limit + 8)
+        e, c = self.engine.emb, self.engine.content
+        src = self.all_movies.loc[movie_id]
+        src_tags = set(_split(src['tags']))
+        src_dirs = set(_split(src['directors']))
+        src_genres = set(src['genres'])
+        neighbours = set(self.engine.nbr_idx[i][:20].tolist())
+        out = []
+        for r in ranked:
+            j = self.engine.index[r['movieId']]
+            # Match = similarity in taste space and in content space, as a percentage
+            sim = 0.6 * float(e[i] @ e[j]) + 0.4 * float(c[i] @ c[j])
+            rec = self._record(r['movieId'])
+            rec['match'] = int(round(100 * max(0.0, min(1.0, sim))))
+            row = self.all_movies.loc[r['movieId']]
+            why = []
+            if j in neighbours:
+                why.append(f"Fans of {src['display_title']} love it")
+            shared_dirs = src_dirs & set(_split(row['directors']))
+            if shared_dirs:
+                why.append(f"Also by {next(iter(shared_dirs))}")
+            shared_tags = [t for t in _split(row['tags']) if t in src_tags][:2]
+            if shared_tags:
+                why.append(', '.join(shared_tags).capitalize())
+            elif src_genres & set(row['genres']):
+                why.append(' · '.join(sorted(src_genres & set(row['genres']))[:2]))
+            rec['why'] = why[:2]
+            out.append(rec)
+        out.sort(key=lambda m: -m['match'])
+        return {'source': self._record(movie_id, full=True), 'data': self._with_posters(out, limit)}
+
+    # ------------------------------------------------------------------- home
+    def get_home(self):
+        if self._home is None:
+            self._home = self._build_home()
+        return self._home
+
+    def _pick_hero(self):
+        """Acclaimed, widely seen films with artwork; rotates daily, at most 3 per lead genre."""
+        cat = self.catalog
+        pool = cat[(cat['backdrop'] != '') & (cat['overview'] != '') & (cat['vote_count'] >= 3000)]
+        pool = pool.assign(_s=pool['bayes'] * np.log1p(pool['vote_count'])).sort_values('_s', ascending=False).head(60)
+        rng = np.random.default_rng(datetime.date.today().toordinal())
+        picks, per_genre = [], {}
+        for pos in rng.permutation(len(pool)):
+            row = pool.iloc[pos]
+            lead = row['genres'][0] if row['genres'] else ''
+            if per_genre.get(lead, 0) >= 3:
+                continue
+            per_genre[lead] = per_genre.get(lead, 0) + 1
+            picks.append(int(row['movieId']))
+            if len(picks) == 12:
+                break
+        return picks
+
+    def _build_home(self):
+        cat = self.catalog
+        top = cat[cat['vote_count'] >= 1000].sort_values('bayes', ascending=False).head(50)
+        rows = []
+        for g in sorted(self.genres, key=lambda g: -self.genre_counts[g]):
+            if g == 'IMAX':
+                continue
+            in_genre = cat[cat['genres'].map(lambda gs, g=g: g in gs) & (cat['poster'] != '')]
+            ids = in_genre.sort_values('popscore', ascending=False)['movieId'].head(20).tolist()
+            rows.append({'genre': g, 'count': self.genre_counts[g], 'items': self._records(ids)})
+
+        collections = []
+        for c in COLLECTIONS:
+            res = self.run_search(c.get('q', ''), genres=c.get('genres'), lang=c.get('lang'),
+                                  sort=c.get('sort', 'relevance'), limit=4, facets=False)
+            collections.append({**c, 'films': res['data'], 'total': res['total']})
+
+        try_ids = []
+        for t in TRY_TITLES:
+            row = self.search.find_title(t)
+            if row is not None:
+                try_ids.append(int(self.search.ids[row]))
+
+        return {
+            'hero': self._records(self._pick_hero(), full=True),
+            'top50': self._records(top['movieId'].tolist()),
+            'rows': rows,
+            'collections': collections,
+            'try': self._records(try_ids),
+            'total': int(len(cat)),
+        }
 
     def get_trending(self, limit=20, genre=None):
         if self.engine is not None:
             ids = [r['movieId'] for r in self.engine.popular(top_n=limit + 10, genre=genre)]
         else:
-            df = self._browse_pool(genre).sort_values('bayes', ascending=False)
-            ids = df['movieId'].head(limit + 10).tolist()
-        return self._enriched_with_posters(self._records(ids), limit)
+            ids = self.catalog.sort_values('popscore', ascending=False)['movieId'].head(limit + 10).tolist()
+        return self._with_posters(self._records(ids), limit)
 
-    # ---------------------------------------------------------------- browse
-    def _browse_pool(self, genre=None):
-        df = self.movies_df[self.movies_df['vote_count'] >= MIN_BROWSE_VOTES]
+    # ----------------------------------------------------------------- search
+    def run_search(self, q, genres=None, year_min=None, year_max=None, lang=None, sort='relevance',
+                   limit=24, facets=True, runtime_max=None, min_rating=None):
+        """Natural-language search. Explicit filters override what the text implied."""
+        overrides = {'genres': genres, 'year_min': year_min, 'year_max': year_max, 'lang': lang,
+                     'runtime_max': runtime_max, 'min_rating': min_rating}
+        explicit = any(v for v in overrides.values())
+        res = self.search.search(q, limit=limit, sort=sort, overrides=overrides)
+        r = res['reading']
+        ids = [int(self.search.ids[i]) for i in res['rows']]
+
+        # A typed title goes first ("dark knight"). If the query was read as structure
+        # (genre, language, person...), only a title that starts with it still leads.
+        title_hits = []
+        if q and len(q.strip()) >= 2 and not explicit and sort == 'relevance':
+            structural = any(c['kind'] not in ('mood',) for c in r.chips)
+            title_hits = self.title_matches(q, limit=6, prefix_only=structural or bool(r.chips))
+            if title_hits and not r.chips and self.engine is not None and title_hits[0] in self.engine.index:
+                # A plain title: show it, then the films most like it
+                like = [x['movieId'] for x in self.engine.recommend([title_hits[0]], top_n=limit)]
+                ids = title_hits + [m for m in like if m not in title_hits]
+                res['total'] = len(ids)
+                res['facet_rows'] = np.array([self.search.row_of[m] for m in ids if m in self.search.row_of])
+            else:
+                ids = title_hits + [m for m in ids if m not in title_hits]
+        data = []
+        for mid in ids[:limit]:
+            rec = self._record(mid)
+            row = self.search.row_of.get(mid)
+            rec['why'] = res['why'].get(row, []) if row is not None else []
+            data.append(rec)
+        return {
+            'data': data,
+            'total': max(res['total'], len(data)),
+            'filters': {**r.filters(), 'sort': sort},
+            'chips': r.chips,
+            'relaxed': r.relaxed,
+            'facets': self.search.facets(res['facet_rows']) if facets else None,
+        }
+
+    def title_matches(self, q, limit=6, prefix_only=False):
+        key = q.lower().strip()
+        if not key:
+            return []
+        df = self.all_movies
+        hit = df[df['search_key'].str.contains(key, regex=False)]
+        if hit.empty:
+            return []
+        title = hit['display_title'].str.lower()
+        bare = title.str.replace(r'^(the|a|an) ', '', regex=True)
+        rank = np.where((title == key) | (bare == key), 0,
+                        np.where(title.str.startswith(key) | bare.str.startswith(key), 1, 2))
+        hit = hit.assign(_r=rank)
+        if prefix_only:
+            hit = hit[(hit['_r'] <= 1) & (hit['vote_count'] >= 200)]
+        hit = hit.sort_values(['_r', 'vote_count'], ascending=[True, False])
+        return [int(m) for m in hit['movieId'].head(limit)]
+
+    def search_movies(self, query, limit=10):
+        """Plain title search (navbar dropdown)."""
+        return self.enrich_movies_parallel(self._records(self.title_matches(query, limit)))
+
+    def suggest(self, q, limit=5):
+        key = q.lower().strip()
+        pool = self.catalog[self.catalog['search_key'].str.contains(key, regex=False)] if key else self.catalog.iloc[:0]
+        if not pool.empty:
+            title = pool['display_title'].str.lower().str.replace(r'^(the|a|an) ', '', regex=True)
+            starts = title.str.startswith(key.removeprefix('the ').removeprefix('a '))
+            pool = pool.assign(_k=np.where(starts, 1.0, 0.0) * 3 + np.log1p(pool['vote_count']) / 4)
+            pool = pool.sort_values('_k', ascending=False)
+        films = self._records(pool['movieId'].head(limit).tolist())
+        cats = []
+        if key:
+            r = self.search.read(q)
+            cats = [c for c in r.chips if c['kind'] in ('genre', 'language', 'era', 'person', 'mood', 'like')]
+            if not any(c['kind'] == 'language' for c in cats) and len(key) >= 3:
+                cats += [{'kind': 'language', 'label': name, 'value': code}
+                         for code, name in LANG_NAMES.items() if name.lower().startswith(key)][:1]
+            if not any(c['kind'] == 'person' for c in cats):
+                cats += self.search.people_matching(key)
+            ql = q.lower().strip()
+            for g in self.genres:
+                if g.lower().startswith(ql) and not any(c['label'] == g for c in cats):
+                    cats.append({'kind': 'genre', 'label': g, 'count': self.genre_counts[g]})
+        return {'films': films, 'categories': cats[:5]}
+
+    def discover(self, q, limit=24):
+        res = self.run_search(q, limit=limit, facets=False)
+        return {'data': res['data'], 'total': res['total'], 'chips': res['chips'], 'relaxed': res['relaxed']}
+
+    def categories(self):
+        return self.search.facets(np.arange(self.search.n))
+
+    # ----------------------------------------------------------------- browse
+    def get_movies(self, page=1, limit=20, genre=None, year=None, min_rating=0, sort_by='popularity', max_duration=None):
+        df = self.catalog
         if genre:
             df = df[df['genres'].map(lambda gs: genre in gs)]
-        return df
-
-    def get_movies(self, page=1, limit=20, genre=None, year=None, min_rating=0, sort_by='popularity', max_duration=None):
-        df = self._browse_pool(genre)
         if year:
             try:
                 df = df[df['year'] == int(year)]
             except ValueError:
                 pass
         if min_rating and float(min_rating) > 0:
-            # UI slider is on a 10-point scale; MovieLens ratings are out of 5.
-            df = df[df['bayes'] * 2 >= float(min_rating)]
-
+            df = df[df['bayes'] * 2 >= float(min_rating)]   # UI slider is out of 10, MovieLens out of 5
+        if max_duration:
+            try:
+                df = df[(df['runtime'] == 0) | (df['runtime'] <= int(max_duration))]
+            except ValueError:
+                pass
         if sort_by == 'latest':
             df = df.sort_values(['year', 'vote_count'], ascending=False)
         elif sort_by == 'rating':
-            df = df.sort_values('bayes', ascending=False)   # Bayesian average: no 5.0-from-1-vote
+            df = df.sort_values('bayes', ascending=False)
         elif sort_by == 'votes':
             df = df.sort_values('vote_count', ascending=False)
-        else:  # popularity: widely watched, recently watched, and well liked
-            score = (np.log1p(df['vote_count']) + 0.6 * np.log1p(df['recent'])) * df['bayes']
-            df = df.assign(_pop=score).sort_values('_pop', ascending=False)
-
+        else:
+            df = df.sort_values('popscore', ascending=False)
         total = len(df)
-        pages = max(1, (total + limit - 1) // limit)
         start = (page - 1) * limit
         data = self.enrich_movies_parallel(self._records(df['movieId'].iloc[start:start + limit].tolist()))
-
-        if max_duration:
-            try:
-                max_d = int(max_duration)
-                data = [m for m in data if not m.get('runtime') or m['runtime'] <= max_d]
-            except ValueError:
-                pass
-        return {'data': data, 'total': total, 'page': page, 'pages': pages}
-
-    def search_movies(self, query, limit=10):
-        q = query.lower().strip()
-        if not q:
-            return []
-        df = self.movies_df[self.movies_df['search_key'].str.contains(q, regex=False)]
-        if df.empty:
-            return []
-        title = df['display_title'].str.lower()
-        rank = np.where(title == q, 0, np.where(title.str.startswith(q), 1, 2))
-        df = df.assign(_rank=rank).sort_values(['_rank', 'vote_count'], ascending=[True, False])
-        return self.enrich_movies_parallel(self._records(df['movieId'].head(limit).tolist()))
+        return {'data': data, 'total': total, 'page': page, 'pages': max(1, (total + limit - 1) // limit)}
 
     def get_genres(self):
         return self.genres
@@ -233,16 +452,17 @@ class APIService:
         } for c in cast_raw[:12]]
 
     def get_movie_details(self, movie_id):
-        if movie_id not in self.movies_df.index:
+        if movie_id not in self.all_movies.index:
             return None
-        movie = self._record(movie_id)
-        tmdb_id = movie['tmdbId']
-        f_credits = self.executor.submit(self.get_movie_credits, tmdb_id)
+        movie = self._record(movie_id, full=True)
+        f_credits = self.executor.submit(self.get_movie_credits, movie['tmdbId'])
         self.enrich_movie(movie)
         try:
             movie['credits'] = f_credits.result(timeout=4)
         except Exception:
             movie['credits'] = {'cast': [], 'director': None, 'writer': None}
+        if not movie['credits'].get('director') and movie['directors']:
+            movie['credits']['director'] = movie['directors'][0]
         return movie
 
     # ----------------------------------------------------------------- series
@@ -254,10 +474,12 @@ class APIService:
             'tmdbId': tv.get('id'),
             'title': tv.get('name'),
             'year': (tv.get('first_air_date') or '')[:4],
-            'posterPath': f"{TMDB_IMG}/w500{tv['poster_path']}" if tv.get('poster_path') else None,
-            'rating': tv.get('vote_average'),
+            'posterPath': f"{TMDB_IMG}/w342{tv['poster_path']}" if tv.get('poster_path') else None,
+            'backdropPath': f"{TMDB_IMG}/w1280{tv['backdrop_path']}" if tv.get('backdrop_path') else None,
+            'rating': round(tv['vote_average'], 1) if tv.get('vote_average') else None,
             'description': tv.get('overview'),
             'genres': [g['name'] for g in tv.get('genres', [])],
+            'seasons': tv.get('number_of_seasons'),
             'type': 'tv',
         }
 
@@ -288,6 +510,8 @@ class APIService:
         if not raw:
             return None
         details = self._normalize_tv_data(raw)
+        if raw.get('backdrop_path'):
+            details['backdropOriginal'] = f"{TMDB_IMG}/original{raw['backdrop_path']}"
         credits = f_credits.result() or {}
         crew = credits.get('crew', [])
         details['credits'] = {
@@ -295,7 +519,11 @@ class APIService:
             'creator': ([c['name'] for c in raw.get('created_by', [])] or [None])[0]
             or next((c['name'] for c in crew if c.get('job') in ('Executive Producer', 'Series Director')), None),
         }
-        recs = [self._normalize_tv_data(t) for t in (f_recs.result() or {}).get('results', [])[:10]]
+        details['seasonList'] = [
+            {'season_number': s.get('season_number'), 'name': s.get('name'), 'episode_count': s.get('episode_count')}
+            for s in raw.get('seasons', []) if s.get('season_number')
+        ]
+        recs = [self._normalize_tv_data(t) for t in (f_recs.result() or {}).get('results', [])[:12]]
         return {'details': details, 'recommendations': recs}
 
     def get_series_season(self, tv_id, season_number):
@@ -306,4 +534,5 @@ class APIService:
             'overview': ep.get('overview'),
             'still_path': f"{TMDB_IMG}/w500{ep['still_path']}" if ep.get('still_path') else None,
             'air_date': ep.get('air_date'),
+            'runtime': ep.get('runtime'),
         } for ep in data.get('episodes', [])]

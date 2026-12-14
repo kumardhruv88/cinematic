@@ -1,11 +1,99 @@
-@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@100;200;300;400;500;600;700&family=Poppins:wght@300;400;500;600;700&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
-    @apply bg-primary text-white;
+    @apply font-sans antialiased text-cream bg-ember;
+    font-stretch: 100%;
+  }
+
+  ::selection {
+    @apply bg-lime text-ink;
+  }
+
+  :focus-visible {
+    outline: 2px solid #D6FF3D;
+    outline-offset: 3px;
+  }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #2c2622; border-radius: 99px; border: 2px solid #0B0907; }
+  ::-webkit-scrollbar-thumb:hover { background: #3d3530; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* Section and collection titles: huge, condensed, upper case. */
+  .display {
+    font-weight: 800;
+    font-stretch: 72%;
+    text-transform: uppercase;
+    letter-spacing: -0.02em;
+    line-height: 0.86;
+  }
+
+  /* Ratings and match strengths: struck large and light. */
+  .numeral {
+    font-weight: 250;
+    font-stretch: 85%;
+    letter-spacing: -0.04em;
+    line-height: 0.8;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pill {
+    @apply inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-full shrink-0
+           text-[12px] font-semibold uppercase tracking-[0.04em] whitespace-nowrap
+           transition-colors disabled:opacity-40;
+  }
+  .pill-sm {
+    @apply inline-flex items-center h-6 px-2.5 rounded-full shrink-0 text-[11px] font-medium whitespace-nowrap;
+  }
+  .pill-ghost { @apply border border-cream/25 text-cream hover:border-cream/70; }
+  .pill-cream { @apply bg-cream text-ink hover:bg-white; }
+  .pill-ember { @apply bg-ember text-ink hover:bg-ember-hi; }
+  .pill-lime { @apply bg-lime text-ink hover:bg-lime-hi; }
+  .pill-ink { @apply bg-ink text-cream hover:bg-black; }
+
+  .round-btn {
+    @apply inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0
+           border border-cream/25 text-cream hover:border-cream/70 transition-colors
+           disabled:opacity-30 disabled:hover:border-cream/25;
+  }
+
+  .panel {
+    @apply bg-panel rounded-[24px];
+  }
+
+  .scroller {
+    @apply flex overflow-x-auto overscroll-x-contain snap-x snap-mandatory;
+    scrollbar-width: none;
+  }
+  .scroller::-webkit-scrollbar { display: none; }
+
+  .field {
+    @apply w-full bg-transparent outline-none placeholder:text-cream/40;
+  }
+
+  .skeleton {
+    @apply bg-panel-hi rounded-[18px] animate-pulse;
   }
 }

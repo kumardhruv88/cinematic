@@ -1,273 +1,124 @@
 import React, { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import Container from '../components/layout/Container';
-import MovieCard from '../components/movie/MovieCard';
-import { Star, Calendar, Play, User, BookmarkPlus, BookmarkCheck } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowLeft, Bookmark, BookmarkCheck, Play } from 'lucide-react';
+import { getJSON } from '../lib/api';
+import { cn, runtime } from '../lib/format';
 import { useSession } from '../context/SessionContext';
-
-const CastCard = ({ member }) => {
-    const [imgError, setImgError] = useState(false);
-    return (
-        <div className="flex-none w-24 text-center">
-            <div className="w-20 h-20 mx-auto rounded-full overflow-hidden bg-white/5 border border-white/10 mb-2">
-                {member.profile_path && !imgError ? (
-                    <img
-                        src={member.profile_path}
-                        alt={member.name}
-                        className="w-full h-full object-cover"
-                        onError={() => setImgError(true)}
-                    />
-                ) : (
-                    <div className="w-full h-full flex items-center justify-center text-gray-500">
-                        <User size={28} />
-                    </div>
-                )}
-            </div>
-            <p className="text-white text-[11px] font-semibold leading-tight truncate">{member.name}</p>
-            {member.character && (
-                <p className="text-gray-500 text-[10px] truncate mt-0.5">{member.character}</p>
-            )}
-        </div>
-    );
-};
+import PosterCard, { Figure } from '../components/movie/PosterCard';
+import Shelf from '../components/layout/Shelf';
+import { CastRow } from '../components/movie/Extras';
 
 const SeriesDetail = () => {
     const { id } = useParams();
-    const { addToMyList, removeFromMyList, isInMyList } = useSession();
-    const [series, setSeries] = useState(null);
-    const [similar, setSimilar] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const navigate = useNavigate();
+    const { toggleWatchlist, isInMyList } = useSession();
+    const [season, setSeason] = useState(1);
 
-    // Season State
-    const [selectedSeason, setSelectedSeason] = useState(1);
-    const [episodes, setEpisodes] = useState([]);
-    const [loadingEpisodes, setLoadingEpisodes] = useState(false);
+    const { data, isLoading, isError } = useQuery({
+        queryKey: ['series', id],
+        queryFn: () => getJSON(`/api/series/${id}`).then(d => d.data),
+        staleTime: 60 * 60 * 1000,
+        retry: 1,
+    });
+    const show = data?.details;
+    const seasons = show?.seasonList?.length ? show.seasonList : show?.seasons ? Array.from({ length: show.seasons }, (_, i) => ({ season_number: i + 1, name: `Season ${i + 1}` })) : [];
 
-    useEffect(() => {
-        const fetchDetails = async () => {
-            setLoading(true);
-            try {
-                const res = await fetch(`/api/series/${id}`);
-                const data = await res.json();
+    const { data: episodes, isFetching: loadingEps } = useQuery({
+        queryKey: ['series', id, 'season', season],
+        queryFn: () => getJSON(`/api/series/${id}/season/${season}`).then(d => d.data || []),
+        staleTime: 60 * 60 * 1000,
+        enabled: !!show,
+    });
 
-                if (data.status === 'success') {
-                    setSeries(data.data.details);
-                    setSimilar(data.data.recommendations || []);
-                }
-            } catch (err) {
-                console.error(err);
-            } finally {
-                setLoading(false);
-            }
-        };
+    useEffect(() => { window.scrollTo(0, 0); setSeason(1); }, [id]);
 
-        if (id) fetchDetails();
-        window.scrollTo(0, 0);
-    }, [id]);
+    if (isLoading) return <div className="h-[80vh] rounded-[24px] bg-panel animate-pulse" aria-label="Loading" />;
+    if (isError || !show) return (
+        <section className="panel p-10"><h1 className="display text-[56px]">Series not found</h1>
+            <button type="button" className="pill pill-cream mt-6" onClick={() => navigate('/series')}>All series</button></section>
+    );
 
-    // Fetch Episodes when season changes
-    useEffect(() => {
-        const fetchEpisodes = async () => {
-            if (!id) return;
-            setLoadingEpisodes(true);
-            try {
-                const res = await fetch(`/api/series/${id}/season/${selectedSeason}`);
-                const data = await res.json();
-                if (data.status === 'success') {
-                    setEpisodes(data.data);
-                }
-            } catch (e) {
-                console.error(e);
-            } finally {
-                setLoadingEpisodes(false);
-            }
-        };
-
-        fetchEpisodes();
-    }, [id, selectedSeason]);
-
-    if (loading) return <div className="min-h-screen bg-[#0A0E27] flex items-center justify-center text-white">Loading...</div>;
-    if (!series) return <div className="min-h-screen bg-[#0A0E27] flex items-center justify-center text-white">Series not found</div>;
-
-    const posterUrl = series.posterPath || `https://placehold.co/400x600/1E1B4B/FFFFFF?text=${encodeURIComponent(series.title)}`;
-    const backdropUrl = series.posterPath ? series.posterPath.replace('w500', 'original') : posterUrl;
-
-    const credits = series.credits || {};
-    const cast = credits.cast || [];
-    const creator = credits.creator;
-
-    const bgStyle = {
-        backgroundImage: `linear-gradient(to right, #0A0E27 30%, rgba(10, 14, 39, 0.85) 55%, rgba(10, 14, 39, 0.5)), url(${backdropUrl})`
-    };
+    const backdrop = show.backdropOriginal || show.backdropPath || show.posterPath;
+    const saved = isInMyList(show.movieId);
 
     return (
-        <div className="bg-[#0A0E27] min-h-screen pb-20">
-            {/* Hero Backdrop */}
-            <div className="relative h-[70vh] min-h-[520px] w-full bg-cover bg-top" style={bgStyle}>
-                <Container className="h-full flex items-end pt-14">
-                    <div className="grid md:grid-cols-[240px_1fr] gap-8 items-end pb-14 w-full">
-                        {/* Poster */}
-                        <motion.div
-                            initial={{ opacity: 0, y: 50 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            className="hidden md:block rounded-xl overflow-hidden shadow-2xl border border-white/10"
-                        >
-                            <img src={posterUrl} alt={series.title} className="w-full" />
-                        </motion.div>
-
-                        {/* Content */}
-                        <motion.div
-                            initial={{ opacity: 0, x: 20 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            className="max-w-2xl"
-                        >
-                            <h1 className="text-4xl md:text-5xl font-bold text-white mb-4">{series.title}</h1>
-
-                            <div className="flex flex-wrap items-center gap-4 text-gray-300 mb-4">
-                                <div className="flex items-center gap-2 text-yellow-500">
-                                    <Star fill="currentColor" size={16} />
-                                    <span className="font-bold">{series.rating ? series.rating.toFixed(1) : 'N/A'}</span>
-                                </div>
-                                <div className="flex items-center gap-2 text-sm">
-                                    <Calendar size={14} />
-                                    <span>{series.year}</span>
-                                </div>
-                                <div className="px-2 py-0.5 border border-white/20 rounded text-xs">
-                                    {series.genres ? series.genres.join(', ') : 'TV Series'}
-                                </div>
-                            </div>
-
-                            {/* Creator */}
-                            {creator && (
-                                <div className="mb-4">
-                                    <span className="text-gray-500 text-xs uppercase tracking-wider">Creator / Producer</span>
-                                    <p className="text-white font-medium text-sm">{creator}</p>
-                                </div>
-                            )}
-
-                            <p className="text-gray-300 text-sm mb-6 leading-relaxed line-clamp-3">
-                                {series.description}
-                            </p>
-
-                            <div className="flex gap-4">
-                                {isInMyList(series.movieId) ? (
-                                    <button
-                                        onClick={() => removeFromMyList(series.movieId)}
-                                        className="flex items-center gap-2 px-6 py-2.5 bg-accent-purple text-white text-sm font-semibold rounded-lg hover:bg-accent-purple/80 transition-colors"
-                                    >
-                                        <BookmarkCheck size={16} />
-                                        In My List
-                                    </button>
-                                ) : (
-                                    <button
-                                        onClick={() => addToMyList(series)}
-                                        className="flex items-center gap-2 px-6 py-2.5 bg-white/10 text-white text-sm font-semibold rounded-lg hover:bg-white/20 transition-colors backdrop-blur-md border border-white/10"
-                                    >
-                                        <BookmarkPlus size={16} />
-                                        Add to My List
-                                    </button>
-                                )}
-                            </div>
-                        </motion.div>
-                    </div>
-                </Container>
-            </div>
-
-            {/* Cast Section */}
-            {cast.length > 0 && (
-                <Container className="mt-10">
-                    <h2 className="text-xl font-bold text-white mb-5 border-l-4 border-accent-cyan pl-4">
-                        Cast & Crew
-                    </h2>
-                    <div className="flex gap-5 overflow-x-auto scrollbar-hide pb-4" style={{ scrollbarWidth: 'none' }}>
-                        {cast.map((member, i) => (
-                            <motion.div
-                                key={i}
-                                initial={{ opacity: 0, y: 10 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: true }}
-                                transition={{ delay: i * 0.04 }}
-                            >
-                                <CastCard member={member} />
-                            </motion.div>
-                        ))}
-                    </div>
-                </Container>
-            )}
-
-            {/* Episodes Section */}
-            <Container className="mt-10">
-                <div className="flex items-center justify-between mb-6 border-b border-white/10 pb-4">
-                    <h2 className="text-xl font-bold text-white">Episodes</h2>
-
-                    <select
-                        value={selectedSeason}
-                        onChange={(e) => setSelectedSeason(parseInt(e.target.value))}
-                        className="bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-sm text-white focus:outline-none focus:border-accent-purple"
-                    >
-                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (
-                            <option key={n} value={n} className="text-black">Season {n}</option>
-                        ))}
-                    </select>
+        <div className="space-y-1.5 md:space-y-2.5">
+            <section className="relative overflow-hidden rounded-[24px] bg-panel min-h-[min(80vh,700px)] flex flex-col">
+                {backdrop && <img src={backdrop} alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover object-[center_25%]" />}
+                <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_top,rgba(11,9,7,.97)_0%,rgba(11,9,7,.7)_38%,rgba(11,9,7,.15)_72%),linear-gradient(to_right,rgba(11,9,7,.75)_0%,rgba(11,9,7,0)_60%)]" />
+                <div className="relative p-5 md:p-8">
+                    <button type="button" onClick={() => navigate(-1)} className="round-btn bg-ink/50 backdrop-blur" aria-label="Back"><ArrowLeft className="w-4 h-4" /></button>
                 </div>
+                <div className="relative mt-auto p-5 md:p-10 flex flex-col lg:flex-row lg:items-end gap-8">
+                    <div className="hidden md:block w-[200px] shrink-0 aspect-[2/3] rounded-[20px] overflow-hidden ring-1 ring-cream/20 shadow-2xl">
+                        {show.posterPath && <img src={show.posterPath} alt={`${show.title} poster`} className="w-full h-full object-cover" />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                        {show.credits?.creator && <p className="text-[14px] text-cream/75">Created by <span className="text-cream font-semibold">{show.credits.creator}</span></p>}
+                        <h1 className="display text-[clamp(52px,8vw,128px)] mt-3 max-w-[14ch] [text-wrap:balance]">{show.title}</h1>
+                        <div className="mt-5 flex flex-wrap gap-1.5">
+                            {show.genres?.map(g => <span key={g} className="pill h-8 px-3.5 bg-cream text-ink normal-case tracking-normal text-[13px]">{g}</span>)}
+                            {show.year && <span className="pill h-8 px-3.5 border border-cream/40 normal-case tracking-normal text-[13px]">{show.year}</span>}
+                            {show.seasons ? <span className="pill h-8 px-3.5 border border-cream/40 normal-case tracking-normal text-[13px]">{show.seasons} season{show.seasons > 1 ? 's' : ''}</span> : null}
+                        </div>
+                        {show.description && <p className="mt-5 max-w-[62ch] text-[15px] leading-relaxed text-cream/80 line-clamp-4">{show.description}</p>}
+                        <div className="mt-6 flex flex-wrap gap-2">
+                            <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${show.title} official trailer`)}`} target="_blank" rel="noopener noreferrer" className="pill pill-ember h-11 px-5"><Play className="w-4 h-4 fill-ink" /> Trailer</a>
+                            <button type="button" onClick={() => toggleWatchlist(show)} aria-pressed={saved}
+                                className={cn('pill h-11 px-5', saved ? 'pill-lime' : 'pill-ghost')}>
+                                {saved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />} {saved ? 'On your watchlist' : 'Watchlist'}
+                            </button>
+                        </div>
+                    </div>
+                    {show.rating ? <div className="lg:text-right"><Figure movie={show} className="text-[88px] md:text-[120px]" /><p className="mt-2 text-[12px] text-cream/70">TMDB rating</p></div> : null}
+                </div>
+            </section>
 
-                {loadingEpisodes ? (
-                    <div className="text-center py-10 text-gray-500">Loading episodes...</div>
-                ) : episodes.length > 0 ? (
-                    <div className="space-y-4">
+            <section className="panel p-6 md:p-9">
+                <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+                    <h2 className="display text-[36px] md:text-[48px]">Episodes</h2>
+                    {seasons.length > 0 && (
+                        <div className="scroller gap-1.5 max-w-full" role="tablist" aria-label="Seasons">
+                            {seasons.map(s => (
+                                <button key={s.season_number} type="button" role="tab" aria-selected={season === s.season_number} onClick={() => setSeason(s.season_number)}
+                                    className={cn('pill-sm h-9 px-4 shrink-0', season === s.season_number ? 'bg-ember text-ink' : 'bg-panel-hi text-cream/80 hover:text-cream')}>
+                                    {s.name || `Season ${s.season_number}`}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
+                {loadingEps ? (
+                    <div className="space-y-3">{Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton h-24" />)}</div>
+                ) : episodes?.length ? (
+                    <ol className="grid md:grid-cols-2 gap-3">
                         {episodes.map(ep => (
-                            <motion.div
-                                key={ep.episode_number}
-                                initial={{ opacity: 0, y: 10 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: true }}
-                                className="bg-white/5 border border-white/5 rounded-xl p-4 flex gap-4 hover:bg-white/10 transition-colors group cursor-pointer"
-                            >
-                                <div className="w-40 aspect-video bg-black/50 rounded-lg overflow-hidden flex-shrink-0 relative">
-                                    {ep.still_path ? (
-                                        <img src={ep.still_path} alt={ep.name} className="w-full h-full object-cover" />
-                                    ) : (
-                                        <div className="w-full h-full flex items-center justify-center text-gray-600 text-xs">No Image</div>
-                                    )}
-                                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 bg-black/40 transition-opacity">
-                                        <Play fill="white" size={28} />
-                                    </div>
+                            <li key={ep.episode_number} className="flex gap-4 p-3 rounded-[18px] bg-panel-hi">
+                                <div className="w-36 md:w-44 aspect-video shrink-0 rounded-[12px] overflow-hidden bg-ink">
+                                    {ep.still_path && <img src={ep.still_path} alt="" loading="lazy" className="w-full h-full object-cover" />}
                                 </div>
-
-                                <div className="flex-1">
-                                    <div className="flex justify-between items-start mb-2">
-                                        <h3 className="font-bold text-white">
-                                            {ep.episode_number}. {ep.name}
-                                        </h3>
-                                        <span className="text-xs text-gray-400 ml-4 shrink-0">{ep.air_date}</span>
-                                    </div>
-                                    <p className="text-gray-400 text-sm line-clamp-2">{ep.overview}</p>
+                                <div className="min-w-0">
+                                    <p className="text-[12px] text-cream/50 tabular-nums">E{ep.episode_number}{ep.runtime ? ` · ${runtime(ep.runtime)}` : ''}{ep.air_date ? ` · ${ep.air_date}` : ''}</p>
+                                    <h3 className="mt-1 text-[15px] font-semibold leading-tight line-clamp-1">{ep.name}</h3>
+                                    <p className="mt-1 text-[13px] text-cream/60 line-clamp-2">{ep.overview}</p>
                                 </div>
-                            </motion.div>
+                            </li>
                         ))}
-                    </div>
-                ) : (
-                    <p className="text-gray-500">No episodes found for this season.</p>
-                )}
+                    </ol>
+                ) : <p className="text-cream/60">No episodes listed for this season.</p>}
+            </section>
 
-            </Container>
+            <section className="panel p-6 md:p-9">
+                <h2 className="display text-[36px] md:text-[48px] mb-5">Cast</h2>
+                <CastRow cast={show.credits?.cast} />
+            </section>
 
-            {/* Recommendations */}
-            <Container className="mt-10">
-                <h2 className="text-xl font-bold text-white mb-5 border-l-4 border-accent-purple pl-4">
-                    Recommended Series
-                </h2>
-                {similar.length > 0 ? (
-                    <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-5">
-                        {similar.map(m => (
-                            <MovieCard key={m.movieId} movie={m} />
-                        ))}
-                    </div>
-                ) : (
-                    <p className="text-gray-500">No recommendations found.</p>
-                )}
-            </Container>
+            {data.recommendations?.length ? (
+                <Shelf title="More like this" aside="Recommended by TMDB">
+                    {data.recommendations.filter(Boolean).map(s => <PosterCard key={s.movieId} movie={s} />)}
+                </Shelf>
+            ) : null}
         </div>
     );
 };

@@ -52,10 +52,11 @@ const VoiceSearch = ({ onSearch, className = "", iconSize = 16 }) => {
             onClick={toggleListening}
             className={`
                 relative flex items-center justify-center p-1.5 rounded-full transition-all duration-300
-                ${isListening ? 'bg-red-500/20 text-red-500' : 'hover:bg-white/10 text-gray-500 hover:text-white'}
+                ${isListening ? 'bg-ember/25 text-ember' : 'hover:bg-cream/10'}
                 ${className}
             `}
-            title="Voice Search"
+            title="Voice search"
+            aria-label={isListening ? "Stop listening" : "Search by voice"}
         >
             <AnimatePresence mode="wait">
                 {isListening ? (
@@ -81,7 +82,7 @@ const VoiceSearch = ({ onSearch, className = "", iconSize = 16 }) => {
             </AnimatePresence>
 
             {isListening && (
-                <span className="absolute inset-0 rounded-full animate-ping bg-red-500/20" />
+                <span className="absolute inset-0 rounded-full animate-ping bg-ember/25" />
             )}
         </button>
     );

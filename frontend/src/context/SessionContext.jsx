@@ -1,59 +1,99 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
-const SessionContext = createContext();
-
+/**
+ * Your taste, kept in this browser (no accounts):
+ *   views     — films opened, most recent first (a weak signal)
+ *   liked     — "I loved this" (strong positive)
+ *   watchlist — saved to watch (positive)  [stored as cinematiq_mylist for older visitors]
+ *   skipped   — "not for me" (excluded, and its look-alikes are pushed down)
+ * Every request to /api/recommendations carries these; the server stores nothing.
+ */
+const SessionContext = createContext(null);
 export const useSession = () => useContext(SessionContext);
 
+const load = (key, fallback) => {
+    try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+    } catch {
+        return fallback;
+    }
+};
+const save = (key, value) => {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage off */ }
+};
+
+// Keep only what lists need to render
+const slim = (m) => ({
+    movieId: m.movieId, title: m.title, year: m.year, posterPath: m.posterPath,
+    rating: m.rating, runtime: m.runtime, genres: m.genres, type: m.type,
+});
+
 export const SessionProvider = ({ children }) => {
-    const [watchedMovies, setWatchedMovies] = useState(() => {
-        const stored = localStorage.getItem('cinematiq_watched');
-        return stored ? JSON.parse(stored) : [];
-    });
+    const [watchedMovies, setWatched] = useState(() => load('cinematiq_watched', []));
+    const [myList, setMyList] = useState(() => load('cinematiq_mylist', []));
+    const [liked, setLiked] = useState(() => load('cinematiq_liked', []));
+    const [skipped, setSkipped] = useState(() => load('cinematiq_skipped', []));
 
-    // myList stores full movie/series objects so we can render them without refetching
-    const [myList, setMyList] = useState(() => {
-        const stored = localStorage.getItem('cinematiq_mylist');
-        return stored ? JSON.parse(stored) : [];
-    });
+    useEffect(() => save('cinematiq_watched', watchedMovies), [watchedMovies]);
+    useEffect(() => save('cinematiq_mylist', myList), [myList]);
+    useEffect(() => save('cinematiq_liked', liked), [liked]);
+    useEffect(() => save('cinematiq_skipped', skipped), [skipped]);
 
-    useEffect(() => {
-        localStorage.setItem('cinematiq_watched', JSON.stringify(watchedMovies));
-    }, [watchedMovies]);
+    // Most recent first: re-opening a title moves it back to the front
+    const addToHistory = useCallback((movieId) => {
+        setWatched(prev => [movieId, ...prev.filter(id => id !== movieId)].slice(0, 50));
+    }, []);
 
-    useEffect(() => {
-        localStorage.setItem('cinematiq_mylist', JSON.stringify(myList));
-    }, [myList]);
+    const has = (list, id) => list.some(m => m.movieId === id);
+    const without = (list, id) => list.filter(m => m.movieId !== id);
 
-    // Most recent first: re-opening a title moves it back to the front,
-    // so the recommender's recency weighting reflects current taste.
-    const addToHistory = (movieId) => {
-        setWatchedMovies(prev => [movieId, ...prev.filter(id => id !== movieId)].slice(0, 50));
-    };
+    const toggleLike = useCallback((m) => {
+        setLiked(prev => (has(prev, m.movieId) ? without(prev, m.movieId) : [slim(m), ...prev].slice(0, 300)));
+        setSkipped(prev => without(prev, m.movieId));
+    }, []);
 
-    const addToMyList = (movie) => {
-        setMyList(prev => {
-            const exists = prev.some(m => m.movieId === movie.movieId);
-            if (exists) return prev;
-            return [movie, ...prev];
-        });
-    };
+    const toggleSkip = useCallback((m) => {
+        setSkipped(prev => (has(prev, m.movieId) ? without(prev, m.movieId) : [slim(m), ...prev].slice(0, 300)));
+        setLiked(prev => without(prev, m.movieId));
+        setMyList(prev => without(prev, m.movieId));
+    }, []);
 
-    const removeFromMyList = (movieId) => {
-        setMyList(prev => prev.filter(m => m.movieId !== movieId));
-    };
+    const addToMyList = useCallback((m) => {
+        setMyList(prev => (has(prev, m.movieId) ? prev : [slim(m), ...prev]));
+        setSkipped(prev => without(prev, m.movieId));
+    }, []);
+    const removeFromMyList = useCallback((id) => setMyList(prev => without(prev, id)), []);
+    const toggleWatchlist = useCallback((m) => {
+        setMyList(prev => (has(prev, m.movieId) ? without(prev, m.movieId) : [slim(m), ...prev]));
+        setSkipped(prev => without(prev, m.movieId));
+    }, []);
 
-    const isInMyList = (movieId) => myList.some(m => m.movieId === movieId);
+    const clearTaste = useCallback(() => {
+        setLiked([]); setSkipped([]); setWatched([]);
+    }, []);
 
-    return (
-        <SessionContext.Provider value={{
-            watchedMovies,
-            addToHistory,
-            myList,
-            addToMyList,
-            removeFromMyList,
-            isInMyList
-        }}>
-            {children}
-        </SessionContext.Provider>
-    );
+    const value = useMemo(() => {
+        const movieOnly = (list) => list.filter(m => m.type !== 'tv').map(m => m.movieId);
+        return {
+            watchedMovies, addToHistory,
+            myList, addToMyList, removeFromMyList, toggleWatchlist,
+            isInMyList: (id) => has(myList, id),
+            liked, toggleLike, isLiked: (id) => has(liked, id),
+            skipped, toggleSkip, isSkipped: (id) => has(skipped, id),
+            clearTaste,
+            // Enough signal to personalise?
+            tasteActive: liked.length + myList.filter(m => m.type !== 'tv').length + watchedMovies.length > 0,
+            tasteCount: liked.length + myList.length,
+            // What every recommendation request sends
+            recBody: {
+                watched: watchedMovies,
+                saved: [...movieOnly(liked), ...movieOnly(myList)],
+                skipped: movieOnly(skipped),
+            },
+        };
+    }, [watchedMovies, myList, liked, skipped, addToHistory, addToMyList, removeFromMyList,
+        toggleWatchlist, toggleLike, toggleSkip, clearTaste]);
+
+    return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 };
