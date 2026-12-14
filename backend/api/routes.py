@@ -177,6 +177,16 @@ def get_series_detail(tv_id):
         return jsonify({'status': 'success', 'data': data})
     return jsonify({'status': 'error', 'message': 'Series not found'}), 404
 
+@api_bp.route('/series/<int:tv_id>/similar', methods=['GET'])
+def get_series_similar(tv_id):
+    """Shows like this one, with match % and reasons — the series match stage."""
+    service = APIService.get_instance()
+    data = service.get_series_similar(tv_id, _clamp(request.args.get('limit'), 24, 1, 40))
+    if data is None:
+        return jsonify({'status': 'error', 'message': 'Series not found'}), 404
+    return jsonify({'status': 'success', **data})
+
+
 @api_bp.route('/series/<int:tv_id>/season/<int:season_num>', methods=['GET'])
 def get_season_details(tv_id, season_num):
     service = APIService.get_instance()

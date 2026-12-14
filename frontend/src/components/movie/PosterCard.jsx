@@ -1,6 +1,5 @@
 import React, { memo, useState } from 'react';
 import { Star } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
 import { useStage } from '../../context/StageContext';
 import { cn, rating, runtime } from '../../lib/format';
 
@@ -32,20 +31,18 @@ const NoArt = ({ title }) => (
 );
 
 /**
- * A film as a card. Clicking a film opens its match stage; a series opens its page.
+ * A film or series as a card. Clicking it opens its match stage.
  * figure: 'rating' | 'match' | 'none'.  badge: a rank disc in the top-left.
  */
 const PosterCard = ({ movie, figure = 'rating', badge, size = 'md', className, onSelect, note }) => {
     const [failed, setFailed] = useState(false);
     const stage = useStage();
-    const navigate = useNavigate();
     if (!movie) return null;
     const isTv = movie.type === 'tv';
     const src = movie.posterPath && !failed ? movie.posterPath : null;
 
     const open = () => {
         if (onSelect) return onSelect(movie);
-        if (isTv) return navigate(`/series/${movie.movieId}`);
         stage.open(movie);
     };
 

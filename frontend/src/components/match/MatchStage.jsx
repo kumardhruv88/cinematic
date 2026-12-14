@@ -67,11 +67,13 @@ const MatchStage = ({ pick, onClose }) => {
     const dialog = useRef(null);
 
     useEffect(() => { setCurrent(pick); }, [pick]);
-    useEffect(() => { setFocus(0); if (current?.movieId) addToHistory(current.movieId); }, [current?.movieId, addToHistory]);
+    // Viewing history feeds the film recommender; TMDB series ids are a different id space.
+    useEffect(() => { setFocus(0); if (current?.movieId && current.type !== 'tv') addToHistory(current.movieId); }, [current?.movieId, current?.type, addToHistory]);
 
+    const isTv = current.type === 'tv';
     const { data, isLoading, isError, refetch } = useQuery({
-        queryKey: ['similar', current.movieId],
-        queryFn: () => getJSON(`/api/similar/${current.movieId}?limit=24`),
+        queryKey: [isTv ? 'series-similar' : 'similar', current.movieId],
+        queryFn: () => getJSON(isTv ? `/api/series/${current.movieId}/similar?limit=24` : `/api/similar/${current.movieId}?limit=24`),
         staleTime: 60 * 60 * 1000,
         retry: 1,
     });
@@ -111,7 +113,7 @@ const MatchStage = ({ pick, onClose }) => {
         return () => { document.body.style.overflow = prev; };
     }, []);
 
-    const details = (m) => { onClose(); navigate(`/movie/${m.movieId}`); };
+    const details = (m) => { onClose(); navigate(m.type === 'tv' ? `/series/${m.movieId}` : `/movie/${m.movieId}`); };
     const ticks = maxPos - minPos + 1;
 
     return (
@@ -124,7 +126,7 @@ const MatchStage = ({ pick, onClose }) => {
 
                 <header className="relative z-20 flex flex-wrap items-center gap-3 md:gap-4 px-4 md:px-8 pt-4 md:pt-6">
                     <button type="button" onClick={onClose} className="round-btn w-12 h-12 border border-cream/25" aria-label="Close"><X className="w-5 h-5" /></button>
-                    <p className="flex-1 min-w-0 text-[15px] text-cream/60 truncate">Matches for <span className="ml-1 text-cream font-semibold">{film.title}</span></p>
+                    <p className="flex-1 min-w-0 text-[15px] text-cream/60 truncate">{isTv ? 'Shows like' : 'Matches for'} <span className="ml-1 text-cream font-semibold">{film.title}</span></p>
                     <p className="hidden lg:block text-[13px] text-cream/50">Move with ← →, close with Esc</p>
                     <Switcher onPick={follow} />
                 </header>
@@ -187,6 +189,8 @@ const MatchStage = ({ pick, onClose }) => {
                         <div className="mt-5 flex flex-wrap gap-2">
                             {f.year && <span className="pill h-10 px-4 border border-cream/30 normal-case tracking-normal text-[14px]">{f.year}</span>}
                             {f.runtime ? <span className="pill h-10 px-4 border border-cream/30 normal-case tracking-normal text-[14px]">{runtime(f.runtime)}</span> : null}
+                            {f.seasons ? <span className="pill h-10 px-4 border border-cream/30 normal-case tracking-normal text-[14px]">{f.seasons} season{f.seasons > 1 ? 's' : ''}</span> : null}
+                            {f.networks?.[0] ? <span className="pill h-10 px-4 border border-cream/30 normal-case tracking-normal text-[14px]">{f.networks[0]}</span> : null}
                             {f.rating ? (
                                 <span className="pill h-10 px-4 border border-cream/30 normal-case tracking-normal text-[14px]">
                                     {rating(f.rating)} <Star className="w-3.5 h-3.5 fill-ember text-ember" />
@@ -195,6 +199,7 @@ const MatchStage = ({ pick, onClose }) => {
                             ) : null}
                         </div>
                         {f.directors?.length ? <p className="mt-4 text-[14px] text-cream/60">Directed by <span className="text-cream">{names(f.directors)}</span></p> : null}
+                        {f.creators?.length ? <p className="mt-4 text-[14px] text-cream/60">Created by <span className="text-cream">{names(f.creators)}</span></p> : null}
                         <div className="mt-6 flex flex-wrap gap-2">
                             {!isPick && <button type="button" onClick={() => follow(f)} className="pill pill-ember h-11 px-5">Its matches <ArrowUpRight className="w-4 h-4" /></button>}
                             <button type="button" onClick={() => details(f)} className={cn('pill h-11 px-5', isPick ? 'pill-ember' : 'pill-cream')}>
@@ -210,8 +215,10 @@ const MatchStage = ({ pick, onClose }) => {
                         ) : isPick ? (
                             <>
                                 <p className="max-w-[52ch] text-[16px] leading-relaxed text-cream/75">
-                                    {matches.length ? `Its ${matches.length} closest films fan out on either side, nearest first. ` : isLoading ? 'Finding its closest films… ' : 'Not enough ratings to match this film yet. '}
-                                    Match strength comes from 32 million ratings, reranked by what the films are about.
+                                    {matches.length ? `Its ${matches.length} closest ${isTv ? 'shows' : 'films'} fan out on either side, nearest first. ` : isLoading ? `Finding its closest ${isTv ? 'shows' : 'films'}… ` : `Not enough data to match this ${isTv ? 'show' : 'film'} yet. `}
+                                    {isTv
+                                        ? 'Match strength blends what its viewers went on to watch with shared themes, genres, creators and network.'
+                                        : 'Match strength comes from 32 million ratings, reranked by what the films are about.'}
                                 </p>
                                 {f.description && <p className="mt-4 max-w-[60ch] text-[14px] leading-relaxed text-cream/55 line-clamp-4">{f.description}</p>}
                                 {f.tags?.length ? (
@@ -230,7 +237,7 @@ const MatchStage = ({ pick, onClose }) => {
                             <>
                                 <p className="text-[15px] text-cream/60">Why it matches {film.title}</p>
                                 <ul className="mt-3 space-y-2">
-                                    {(f.why?.length ? f.why : ['Loved by the same audience']).map(w => (
+                                    {(f.why?.length ? f.why : [isTv ? 'Watched by the same viewers' : 'Loved by the same audience']).map(w => (
                                         <li key={w} className="flex items-start gap-2.5 text-[16px] text-cream/85"><span className="mt-2 w-1.5 h-1.5 rounded-full bg-lime shrink-0" />{w}</li>
                                     ))}
                                 </ul>

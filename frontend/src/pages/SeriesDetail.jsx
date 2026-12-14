@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Bookmark, BookmarkCheck, Play } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Bookmark, BookmarkCheck, Play } from 'lucide-react';
 import { getJSON } from '../lib/api';
 import { cn, runtime } from '../lib/format';
 import { useSession } from '../context/SessionContext';
+import { useStage } from '../context/StageContext';
 import PosterCard, { Figure } from '../components/movie/PosterCard';
 import Shelf from '../components/layout/Shelf';
 import { CastRow } from '../components/movie/Extras';
@@ -13,6 +14,7 @@ const SeriesDetail = () => {
     const { id } = useParams();
     const navigate = useNavigate();
     const { toggleWatchlist, isInMyList } = useSession();
+    const stage = useStage();
     const [season, setSeason] = useState(1);
 
     const { data, isLoading, isError } = useQuery({
@@ -27,6 +29,13 @@ const SeriesDetail = () => {
     const { data: episodes, isFetching: loadingEps } = useQuery({
         queryKey: ['series', id, 'season', season],
         queryFn: () => getJSON(`/api/series/${id}/season/${season}`).then(d => d.data || []),
+        staleTime: 60 * 60 * 1000,
+        enabled: !!show,
+    });
+
+    const { data: alike } = useQuery({
+        queryKey: ['series-similar', Number(id)],
+        queryFn: () => getJSON(`/api/series/${id}/similar?limit=24`),
         staleTime: 60 * 60 * 1000,
         enabled: !!show,
     });
@@ -65,6 +74,7 @@ const SeriesDetail = () => {
                         {show.description && <p className="mt-5 max-w-[62ch] text-[15px] leading-relaxed text-cream/80 line-clamp-4">{show.description}</p>}
                         <div className="mt-6 flex flex-wrap gap-2">
                             <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${show.title} official trailer`)}`} target="_blank" rel="noopener noreferrer" className="pill pill-ember h-11 px-5"><Play className="w-4 h-4 fill-current" /> Trailer</a>
+                            <button type="button" onClick={() => stage.open({ ...show, type: 'tv' })} className="pill pill-cream h-11 px-5">Shows like this <ArrowUpRight className="w-4 h-4" /></button>
                             <button type="button" onClick={() => toggleWatchlist(show)} aria-pressed={saved}
                                 className={cn('pill h-11 px-5', saved ? 'pill-lime' : 'pill-ghost')}>
                                 {saved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />} {saved ? 'On your watchlist' : 'Watchlist'}
@@ -114,7 +124,11 @@ const SeriesDetail = () => {
                 <CastRow cast={show.credits?.cast} />
             </section>
 
-            {data.recommendations?.length ? (
+            {alike?.data?.length ? (
+                <Shelf title="More like this" aside="Match % — what its viewers watched next, shared themes and creators" onShowAll={() => stage.open({ ...show, type: 'tv' })}>
+                    {alike.data.map(s => <PosterCard key={s.movieId} movie={s} figure="match" note={s.why?.[0]} />)}
+                </Shelf>
+            ) : data.recommendations?.length ? (
                 <Shelf title="More like this" aside="Recommended by TMDB">
                     {data.recommendations.filter(Boolean).map(s => <PosterCard key={s.movieId} movie={s} />)}
                 </Shelf>

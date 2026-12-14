@@ -480,6 +480,7 @@ class APIService:
             'description': tv.get('overview'),
             'genres': [g['name'] for g in tv.get('genres', [])],
             'seasons': tv.get('number_of_seasons'),
+            'ratingCount': tv.get('vote_count'),
             'type': 'tv',
         }
 
@@ -525,6 +526,131 @@ class APIService:
         ]
         recs = [self._normalize_tv_data(t) for t in (f_recs.result() or {}).get('results', [])[:12]]
         return {'details': details, 'recommendations': recs}
+
+    # ------------------------------------------------------- series matching
+    # True of too many shows to explain a match on their own.
+    GENERIC_TV_KEYWORDS = {'based on novel or book', 'based on comic', 'miniseries', 'british', 'london, england',
+                           'new york city', 'remake', 'sequel', 'woman director', 'reboot', 'anthology', 'sitcom',
+                           'drama', 'thriller', 'comedy', 'based on true story', 'tv series', 'duringcreditsstinger'}
+
+    def _tv_profile(self, tv_id):
+        """A show's details plus keywords, cached; failures are not cached."""
+        cache = self.__dict__.setdefault('_tv_profiles', {})
+        if tv_id not in cache:
+            raw = self._tmdb_get(f'/tv/{tv_id}', {'append_to_response': 'keywords'})
+            if not raw:
+                return None
+            if len(cache) > 3000:
+                cache.clear()
+            cache[tv_id] = raw
+        return cache[tv_id]
+
+    @staticmethod
+    def _tv_traits(raw):
+        return {
+            'keywords': [k['name'] for k in (raw.get('keywords') or {}).get('results', [])],
+            'genres': {g['name'] for g in raw.get('genres', [])},
+            'creators': [c['name'] for c in raw.get('created_by', [])],
+            'networks': [n['name'] for n in raw.get('networks', [])],
+        }
+
+    def get_series_similar(self, tv_id, limit=24):
+        """Shows like this one, each with a match % and the reasons behind it.
+
+        TMDB has no ratings matrix for series, so the "audience" signal is its
+        viewer-based recommendations (rank-decayed), blended with what the shows
+        are about: shared keywords weighted by rarity, genres, creators and
+        network, plus a Bayesian quality prior.
+        """
+        cache = self.__dict__.setdefault('_tv_similar', {})
+        if (tv_id, limit) in cache:
+            return cache[(tv_id, limit)]
+
+        f_src = self.executor.submit(self._tv_profile, tv_id)
+        f_rec1 = self.executor.submit(self._tmdb_get, f'/tv/{tv_id}/recommendations', {'page': 1})
+        f_rec2 = self.executor.submit(self._tmdb_get, f'/tv/{tv_id}/recommendations', {'page': 2})
+        f_sim = self.executor.submit(self._tmdb_get, f'/tv/{tv_id}/similar', {'page': 1})
+        src = f_src.result()
+        if not src:
+            return None
+
+        recs = [t for page in (f_rec1.result(), f_rec2.result()) for t in (page or {}).get('results', [])]
+        sims = (f_sim.result() or {}).get('results', [])
+        rec_rank, sim_rank, order = {}, {}, []
+        for i, t in enumerate(recs):
+            if t['id'] != tv_id and t['id'] not in rec_rank:
+                rec_rank[t['id']] = i
+                order.append(t['id'])
+        for i, t in enumerate(sims):
+            if t['id'] != tv_id and t['id'] not in sim_rank:
+                sim_rank[t['id']] = i
+                if t['id'] not in rec_rank:
+                    order.append(t['id'])
+        votes = {t['id']: t.get('vote_count', 0) for t in recs + sims}
+        order = [i for i in order if votes.get(i, 0) >= 15][:48]
+
+        profiles = dict(zip(order, self.executor.map(self._tv_profile, order)))
+        cands = [(i, profiles[i]) for i in order if profiles[i] and profiles[i].get('poster_path')]
+        me = self._tv_traits(src)
+
+        # Keyword rarity within this neighbourhood: "british" or "based on novel"
+        # say less than "mi5" or "spy".
+        df = {}
+        for _, raw in cands:
+            for k in set(self._tv_traits(raw)['keywords']):
+                df[k] = df.get(k, 0) + 1
+        n = max(1, len(cands))
+        idf = lambda k: np.log(1 + n / (1 + df.get(k, 0)))
+        my_kw = set(me['keywords'])
+        my_norm = np.sqrt(sum(idf(k) ** 2 for k in my_kw)) or 1.0
+
+        scored = []
+        for i, raw in cands:
+            t = self._tv_traits(raw)
+            kw = set(t['keywords'])
+            shared = sorted(my_kw & kw, key=idf, reverse=True)
+            their_norm = np.sqrt(sum(idf(k) ** 2 for k in kw)) or 1.0
+            kw_sim = sum(idf(k) ** 2 for k in shared) / (my_norm * their_norm)
+            g_sim = len(me['genres'] & t['genres']) / max(1, len(me['genres'] | t['genres']))
+            collab = max(1 - rec_rank[i] / 40 if i in rec_rank else 0,
+                         0.5 * (1 - sim_rank[i] / 20) if i in sim_rank else 0)
+            v, r = raw.get('vote_count', 0), raw.get('vote_average', 0)
+            quality = np.clip((((v * r) + 150 * 7.0) / (v + 150) - 5.5) / 3, 0, 1)
+            same_creator = [c for c in t['creators'] if c in me['creators']]
+            same_network = [x for x in t['networks'] if x in me['networks']]
+            score = (0.40 * collab + 0.34 * min(1, kw_sim * 1.6) + 0.12 * g_sim + 0.09 * quality
+                     + 0.05 * (1 if same_creator else 0.5 if same_network else 0))
+
+            why = []
+            if same_creator:
+                why.append(f"Also created by {same_creator[0]}")
+            telling = [k for k in shared if k not in self.GENERIC_TV_KEYWORDS]
+            if telling:
+                why.append('Shared themes: ' + ', '.join(telling[:3]))
+            if i in rec_rank and rec_rank[i] < 12:
+                why.append(f"Viewers of {src.get('name')} recommend it")
+            if same_network and not same_creator:
+                why.append(f"Also on {same_network[0]}")
+            if not why and me['genres'] & t['genres']:
+                why.append(', '.join(sorted(me['genres'] & t['genres'])[:2]))
+
+            rec = self._normalize_tv_data(raw)
+            rec['match'] = int(round(min(99, 100 * score / 0.72)))
+            rec['why'] = why[:3]
+            rec['creators'] = t['creators']
+            rec['networks'] = t['networks'][:2]
+            scored.append((score, rec))
+
+        scored.sort(key=lambda x: -x[0])
+        source = self._normalize_tv_data(src)
+        if src.get('backdrop_path'):
+            source['backdropOriginal'] = f"{TMDB_IMG}/original{src['backdrop_path']}"
+        source.update({'tags': me['keywords'][:12], 'creators': me['creators'], 'networks': me['networks'][:2]})
+        result = {'source': source, 'data': [r for _, r in scored[:limit]]}
+        if len(cache) > 500:
+            cache.clear()
+        cache[(tv_id, limit)] = result
+        return result
 
     def get_series_season(self, tv_id, season_number):
         data = self._tmdb_get(f'/tv/{tv_id}/season/{season_number}') or {}
