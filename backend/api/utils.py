@@ -1,5 +1,7 @@
 import datetime
 import os
+import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
@@ -181,11 +183,12 @@ class APIService:
         return [m for m in enriched if m.get('posterPath')][:limit]
 
     # ------------------------------------------------------- recommendations
-    def get_recommendations(self, watched_ids, top_n=20, genre=None, saved_ids=None, exclude_ids=None, skipped_ids=None):
+    def get_recommendations(self, watched_ids, top_n=20, genre=None, saved_ids=None, exclude_ids=None, skipped_ids=None,
+                            stretch=0.0):
         if self.engine is None:
             return self.get_trending(limit=top_n, genre=genre)
         ranked = self.engine.recommend(watched_ids, top_n=top_n + 10, genre=genre, saved=saved_ids,
-                                       exclude=exclude_ids, skipped=skipped_ids)
+                                       exclude=exclude_ids, skipped=skipped_ids, stretch=stretch)
         titles = self.all_movies['display_title']
         items = []
         for r in ranked:
@@ -198,6 +201,88 @@ class APIService:
                 rec['because'] = {'movieId': r['because'], 'title': titles.loc[r['because']]}
             items.append(rec)
         return self._with_posters(items, top_n)
+
+    # ------------------------------------------------------------ watch party
+    def get_party(self, people, limit=24):
+        """Films for a group. people: [{'name', 'ids': [movieId, ...]}].
+        Each result says how well it fits each person."""
+        if self.engine is None:
+            return {'people': [], 'data': []}
+        crew = [{'name': (p.get('name') or '').strip()[:24] or f'Person {n + 1}',
+                 'ids': [i for i in p.get('ids', []) if i in self.engine.index][:10]}
+                for n, p in enumerate(people[:6])]
+        crew = [c for c in crew if c['ids']]
+        if not crew:
+            return {'people': [], 'data': []}
+        ranked = self.engine.blend([c['ids'] for c in crew], top_n=limit + 8)
+        items = []
+        for r in ranked:
+            rec = self._record(r['movieId'])
+            rec['fits'] = [{'name': c['name'], 'pct': int(round(100 * f))} for c, f in zip(crew, r['fits'])]
+            rec['match'] = min(f['pct'] for f in rec['fits'])
+            rec['why'] = [' · '.join(f"{f['name']} {f['pct']}%" for f in rec['fits'])]
+            items.append(rec)
+        return {'people': [c['name'] for c in crew], 'data': self._with_posters(items, limit)}
+
+    # ---------------------------------------------------------- ratings import
+    @staticmethod
+    def _title_key(title):
+        t = unicodedata.normalize('NFKD', str(title)).encode('ascii', 'ignore').decode().lower()
+        t = re.sub(r'\s*\(\d{4}\)\s*$', '', t)
+        t = re.sub(r'^(the|a|an)\s+', '', t)
+        t = re.sub(r',\s*(the|a|an)$', '', t)
+        return re.sub(r'[^a-z0-9]+', '', t)
+
+    def _import_maps(self):
+        if '_imports' not in self.__dict__:
+            known = self.engine.index if self.engine is not None else {}
+            df = self.all_movies[self.all_movies.index.isin(list(known))]
+            by_imdb = {int(i): int(m) for m, i in zip(df.index, df['imdbId']) if i == i and i}
+            by_title = {}
+            for m, a, b, y in zip(df.index, df['display_title'], df['title'], df['year']):
+                for t in (a, b):
+                    by_title.setdefault((self._title_key(t), int(y or 0)), int(m))
+            self._imports = (by_imdb, by_title)
+        return self._imports
+
+    def import_ratings(self, items):
+        """Match a Letterboxd / IMDb export to the catalogue.
+        items: [{'title', 'year', 'imdb': 'tt…'|None, 'rating': 0–10|None}]."""
+        by_imdb, by_title = self._import_maps()
+        found, seen = [], set()
+        for it in items[:5000]:
+            mid = None
+            imdb = re.sub(r'\D', '', str(it.get('imdb') or ''))
+            if imdb:
+                mid = by_imdb.get(int(imdb))
+            if mid is None and it.get('title'):
+                key = self._title_key(it['title'])
+                try:
+                    year = int(it.get('year') or 0)
+                except (TypeError, ValueError):
+                    year = 0
+                for y in (year, year - 1, year + 1) if year else (0,):
+                    mid = by_title.get((key, y))
+                    if mid is not None:
+                        break
+            if mid is None or mid in seen:
+                continue
+            seen.add(mid)
+            try:
+                rating = float(it['rating']) if it.get('rating') not in (None, '') else None
+            except (TypeError, ValueError):
+                rating = None
+            rec = self._record(mid)
+            rec['yourRating'] = rating
+            found.append(rec)
+        return {'matched': found, 'total': len(items), 'unmatched': len(items) - len(found)}
+
+    @property
+    def streaming(self):
+        if '_streaming' not in self.__dict__:
+            from .streaming import Streaming
+            self._streaming = Streaming(self)
+        return self._streaming
 
     def get_similar(self, movie_id, limit=24):
         """The match stage: neighbours of one film, each with a match % and reasons."""
@@ -478,11 +563,60 @@ class APIService:
             'backdropPath': f"{TMDB_IMG}/w1280{tv['backdrop_path']}" if tv.get('backdrop_path') else None,
             'rating': round(tv['vote_average'], 1) if tv.get('vote_average') else None,
             'description': tv.get('overview'),
-            'genres': [g['name'] for g in tv.get('genres', [])],
+            'genres': [g['name'] for g in tv.get('genres', [])] or self.genre_names('tv', tv.get('genre_ids')),
             'seasons': tv.get('number_of_seasons'),
             'ratingCount': tv.get('vote_count'),
             'type': 'tv',
         }
+
+    def genre_names(self, kind, ids):
+        """TMDB genre ids → names (lists from /discover carry ids only)."""
+        maps = self.__dict__.setdefault('_genre_maps', {})
+        if kind not in maps:
+            d = self._tmdb_get(f'/genre/{kind}/list')
+            if not d:
+                return []
+            maps[kind] = {g['id']: g['name'] for g in d.get('genres', [])}
+        return [maps[kind][i] for i in ids or [] if i in maps[kind]]
+
+    @property
+    def tmdb_to_ml(self):
+        """TMDB movie id → MovieLens id, for films the engine knows."""
+        if '_tmdb_to_ml' not in self.__dict__:
+            known = self.engine.index if self.engine is not None else {}
+            self._tmdb_to_ml = {int(t): int(m) for m, t in zip(self.all_movies.index, self.all_movies['tmdbId'])
+                                if t and int(m) in known}
+        return self._tmdb_to_ml
+
+    def normalize_tmdb_movie(self, raw):
+        """A TMDB movie as a card. Films in the MovieLens catalogue become full records
+        (so they open the CF match stage); newer ones are typed 'tmovie'."""
+        ml = self.tmdb_to_ml.get(raw.get('id'))
+        if ml is not None:
+            rec = self._record(ml)
+            rec['posterPath'] = rec['posterPath'] or (f"{TMDB_IMG}/w342{raw['poster_path']}" if raw.get('poster_path') else None)
+            return rec
+        return {
+            'movieId': raw.get('id'),
+            'tmdbId': raw.get('id'),
+            'title': raw.get('title'),
+            'year': (raw.get('release_date') or '')[:4] or None,
+            'posterPath': f"{TMDB_IMG}/w342{raw['poster_path']}" if raw.get('poster_path') else None,
+            'backdropPath': f"{TMDB_IMG}/w1280{raw['backdrop_path']}" if raw.get('backdrop_path') else None,
+            'rating': round(raw['vote_average'], 1) if raw.get('vote_average') and raw.get('vote_count', 0) >= 10 else None,
+            'ratingCount': raw.get('vote_count'),
+            'runtime': raw.get('runtime') or None,
+            'description': raw.get('overview'),
+            'genres': [g['name'] for g in raw.get('genres', [])] or self.genre_names('movie', raw.get('genre_ids')),
+            'type': 'tmovie',
+        }
+
+    def tmdb_videos(self, kind, tmdb_id):
+        """YouTube trailers for a TMDB movie or show, official trailers first."""
+        d = self._tmdb_get(f'/{kind}/{tmdb_id}/videos') or {}
+        yt = [v for v in d.get('results', []) if v.get('site') == 'YouTube']
+        rank = lambda v: (v.get('type') != 'Trailer', v.get('type') != 'Teaser', not v.get('official'))
+        return [{'key': v['key'], 'name': v.get('name'), 'type': v.get('type')} for v in sorted(yt, key=rank)[:3]]
 
     def _tmdb_get(self, path, params=None):
         try:
@@ -533,43 +667,50 @@ class APIService:
                            'new york city', 'remake', 'sequel', 'woman director', 'reboot', 'anthology', 'sitcom',
                            'drama', 'thriller', 'comedy', 'based on true story', 'tv series', 'duringcreditsstinger'}
 
-    def _tv_profile(self, tv_id):
-        """A show's details plus keywords, cached; failures are not cached."""
-        cache = self.__dict__.setdefault('_tv_profiles', {})
-        if tv_id not in cache:
-            raw = self._tmdb_get(f'/tv/{tv_id}', {'append_to_response': 'keywords'})
+    def _tmdb_profile(self, kind, tmdb_id):
+        """A title's details plus keywords, cached; failures are not cached."""
+        cache = self.__dict__.setdefault('_tmdb_profiles', {})
+        key = (kind, tmdb_id)
+        if key not in cache:
+            raw = self._tmdb_get(f'/{kind}/{tmdb_id}', {'append_to_response': 'keywords'})
             if not raw:
                 return None
-            if len(cache) > 3000:
+            if len(cache) > 4000:
                 cache.clear()
-            cache[tv_id] = raw
-        return cache[tv_id]
+            cache[key] = raw
+        return cache[key]
 
     @staticmethod
-    def _tv_traits(raw):
+    def _tmdb_traits(kind, raw):
+        kw = raw.get('keywords') or {}
         return {
-            'keywords': [k['name'] for k in (raw.get('keywords') or {}).get('results', [])],
+            'keywords': [k['name'] for k in kw.get('results', kw.get('keywords', []))],
             'genres': {g['name'] for g in raw.get('genres', [])},
             'creators': [c['name'] for c in raw.get('created_by', [])],
-            'networks': [n['name'] for n in raw.get('networks', [])],
+            # series: the network; films: the studio ("Also from A24")
+            'networks': [n['name'] for n in (raw.get('networks') if kind == 'tv' else raw.get('production_companies', [])[:2]) or []],
         }
 
     def get_series_similar(self, tv_id, limit=24):
-        """Shows like this one, each with a match % and the reasons behind it.
+        return self.get_tmdb_similar('tv', tv_id, limit)
 
-        TMDB has no ratings matrix for series, so the "audience" signal is its
-        viewer-based recommendations (rank-decayed), blended with what the shows
-        are about: shared keywords weighted by rarity, genres, creators and
-        network, plus a Bayesian quality prior.
+    def get_tmdb_similar(self, kind, tmdb_id, limit=24):
+        """Titles like this TMDB show or film, each with a match % and the reasons behind it.
+
+        TMDB has no ratings matrix, so the "audience" signal is its viewer-based
+        recommendations (rank-decayed), blended with what the titles are about:
+        shared keywords weighted by rarity, genres, creators and network/studio,
+        plus a Bayesian quality prior. Used for series and for films too new for
+        MovieLens.
         """
-        cache = self.__dict__.setdefault('_tv_similar', {})
-        if (tv_id, limit) in cache:
-            return cache[(tv_id, limit)]
-
-        f_src = self.executor.submit(self._tv_profile, tv_id)
-        f_rec1 = self.executor.submit(self._tmdb_get, f'/tv/{tv_id}/recommendations', {'page': 1})
-        f_rec2 = self.executor.submit(self._tmdb_get, f'/tv/{tv_id}/recommendations', {'page': 2})
-        f_sim = self.executor.submit(self._tmdb_get, f'/tv/{tv_id}/similar', {'page': 1})
+        cache = self.__dict__.setdefault('_tmdb_similar', {})
+        if (kind, tmdb_id, limit) in cache:
+            return cache[(kind, tmdb_id, limit)]
+        tv_id = tmdb_id
+        f_src = self.executor.submit(self._tmdb_profile, kind, tv_id)
+        f_rec1 = self.executor.submit(self._tmdb_get, f'/{kind}/{tv_id}/recommendations', {'page': 1})
+        f_rec2 = self.executor.submit(self._tmdb_get, f'/{kind}/{tv_id}/recommendations', {'page': 2})
+        f_sim = self.executor.submit(self._tmdb_get, f'/{kind}/{tv_id}/similar', {'page': 1})
         src = f_src.result()
         if not src:
             return None
@@ -587,17 +728,18 @@ class APIService:
                 if t['id'] not in rec_rank:
                     order.append(t['id'])
         votes = {t['id']: t.get('vote_count', 0) for t in recs + sims}
-        order = [i for i in order if votes.get(i, 0) >= 15][:48]
+        order = [i for i in order if votes.get(i, 0) >= 15][:36]
 
-        profiles = dict(zip(order, self.executor.map(self._tv_profile, order)))
+        profiles = dict(zip(order, self.executor.map(lambda i: self._tmdb_profile(kind, i), order)))
         cands = [(i, profiles[i]) for i in order if profiles[i] and profiles[i].get('poster_path')]
-        me = self._tv_traits(src)
+        me = self._tmdb_traits(kind, src)
+        src_name = src.get('name') or src.get('title')
 
         # Keyword rarity within this neighbourhood: "british" or "based on novel"
         # say less than "mi5" or "spy".
         df = {}
         for _, raw in cands:
-            for k in set(self._tv_traits(raw)['keywords']):
+            for k in set(self._tmdb_traits(kind, raw)['keywords']):
                 df[k] = df.get(k, 0) + 1
         n = max(1, len(cands))
         idf = lambda k: np.log(1 + n / (1 + df.get(k, 0)))
@@ -606,7 +748,7 @@ class APIService:
 
         scored = []
         for i, raw in cands:
-            t = self._tv_traits(raw)
+            t = self._tmdb_traits(kind, raw)
             kw = set(t['keywords'])
             shared = sorted(my_kw & kw, key=idf, reverse=True)
             their_norm = np.sqrt(sum(idf(k) ** 2 for k in kw)) or 1.0
@@ -628,13 +770,13 @@ class APIService:
             if telling:
                 why.append('Shared themes: ' + ', '.join(telling[:3]))
             if i in rec_rank and rec_rank[i] < 12:
-                why.append(f"Viewers of {src.get('name')} recommend it")
+                why.append(f"Viewers of {src_name} recommend it")
             if same_network and not same_creator:
-                why.append(f"Also on {same_network[0]}")
+                why.append(f"Also {'on' if kind == 'tv' else 'from'} {same_network[0]}")
             if not why and me['genres'] & t['genres']:
                 why.append(', '.join(sorted(me['genres'] & t['genres'])[:2]))
 
-            rec = self._normalize_tv_data(raw)
+            rec = self._normalize_tv_data(raw) if kind == 'tv' else self.normalize_tmdb_movie(raw)
             rec['match'] = int(round(min(99, 100 * score / 0.72)))
             rec['why'] = why[:3]
             rec['creators'] = t['creators']
@@ -642,14 +784,14 @@ class APIService:
             scored.append((score, rec))
 
         scored.sort(key=lambda x: -x[0])
-        source = self._normalize_tv_data(src)
+        source = self._normalize_tv_data(src) if kind == 'tv' else self.normalize_tmdb_movie(src)
         if src.get('backdrop_path'):
             source['backdropOriginal'] = f"{TMDB_IMG}/original{src['backdrop_path']}"
         source.update({'tags': me['keywords'][:12], 'creators': me['creators'], 'networks': me['networks'][:2]})
         result = {'source': source, 'data': [r for _, r in scored[:limit]]}
         if len(cache) > 500:
             cache.clear()
-        cache[(tv_id, limit)] = result
+        cache[(kind, tmdb_id, limit)] = result
         return result
 
     def get_series_season(self, tv_id, season_number):

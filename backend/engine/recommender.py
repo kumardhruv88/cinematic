@@ -56,14 +56,20 @@ class RecommendationEngine:
     # ------------------------------------------------------------------ public
     SKIP_PENALTY = 0.35    # how hard to push away films close to ones you skipped
 
-    def recommend(self, history, top_n=20, genre=None, saved=None, exclude=None, skipped=None):
+    STRETCH_POP = 0.6      # at stretch=1, the most-watched films lose this share of their score
+    STRETCH_MMR = 0.35     # ...and the diversity trade-off loosens by this much
+
+    def recommend(self, history, top_n=20, genre=None, saved=None, exclude=None, skipped=None, stretch=0.0):
         """
         history: movieIds, most recent first (what the visitor opened).
         saved:   movieIds liked / in the visitor's list (stronger positive signal).
         skipped: movieIds the visitor said "not for me" to (excluded, and their
                  closest look-alikes are pushed down).
+        stretch: 0 = familiar, well-known picks; 1 = adventurous: less-watched
+                 films and a wider spread.
         Returns [{'movieId', 'score', 'because', 'reason'}].
         """
+        stretch = float(np.clip(stretch or 0.0, 0.0, 1.0))
         hist_idx, hist_w = self._session(history, saved)
         skip_idx = np.array([i for i in (self.index.get(self._as_int(m)) for m in skipped or []) if i is not None],
                             dtype=np.int64)
@@ -72,20 +78,15 @@ class RecommendationEngine:
         if len(hist_idx) == 0:
             return self._cold_start(mask, top_n, genre)
 
-        knn, knn_from = self._knn_scores(hist_idx, hist_w)
-        u = self._profile(self.emb, hist_idx, hist_w)
-        emb_s = np.clip(self.emb @ u, 0.0, None)
-        c = self._profile(self.content, hist_idx, hist_w)
-        content_s = np.clip(self.content @ c, 0.0, None)
-
-        rel = self.W_KNN * knn + self.W_EMB * emb_s + self.W_CONTENT * content_s
-        score = rel * (self.QUALITY_FLOOR + (1.0 - self.QUALITY_FLOOR) * self.quality)
+        score, knn_from = self._relevance(hist_idx, hist_w)
+        if stretch:
+            score = score * (1.0 - self.STRETCH_POP * stretch * self.popularity)
         if len(skip_idx):
             near_skip = np.clip((self.emb @ self.emb[skip_idx].T).max(axis=1), 0.0, None)
             score = score * (1.0 - self.SKIP_PENALTY * near_skip ** 2)
         score[~mask] = -np.inf
 
-        picks = self._rerank(score, top_n)
+        picks = self._rerank(score, top_n, lam=self.MMR_LAMBDA - self.STRETCH_MMR * stretch)
         results = []
         for i in picks:
             because = self._explain(i, hist_idx, hist_w, knn_from)
@@ -96,6 +97,40 @@ class RecommendationEngine:
                 'reason': 'because_you_watched' if because is not None else 'matches_your_taste',
             })
         return results
+
+    def taste_scores(self, history, saved=None):
+        """One person's quality-weighted relevance for every film (None if no usable history)."""
+        hist_idx, hist_w = self._session(history, saved)
+        if len(hist_idx) == 0:
+            return None, hist_idx
+        score, _ = self._relevance(hist_idx, hist_w)
+        return score, hist_idx
+
+    def blend(self, people, top_n=24, exclude=None):
+        """Watch party: films that suit everyone, not just the average.
+
+        people: [[movieId, ...], ...] — each person's favourites.
+        Each person's scores are scaled to their own best match, then combined
+        as mean − 0.7·spread, so a film one person loves and another would hate
+        loses to one everybody likes. Returns [{'movieId', 'fits': [0..1 per person]}].
+        """
+        rows, picked = [], []
+        for favs in people:
+            score, idx = self.taste_scores(favs)
+            if score is None:
+                continue
+            others = np.delete(score, idx)           # scale to their best match, not their favourites
+            top = float(others.max()) if len(others) and others.max() > 0 else 1.0
+            rows.append(np.clip(score / top, 0.0, 1.0))
+            picked.extend(idx.tolist())
+        if not rows:
+            return []
+        m = np.vstack(rows)
+        combined = (m.mean(axis=0) - 0.7 * m.std(axis=0)).astype(np.float32)
+        mask = self._candidate_mask(None, list(exclude or []), np.array(sorted(set(picked)), dtype=np.int64))
+        combined[~mask] = -np.inf
+        picks = self._rerank(combined, top_n, lam=0.75)
+        return [{'movieId': int(self.movie_ids[i]), 'fits': [round(float(r[i]), 3) for r in m]} for i in picks]
 
     def similar(self, movie_id, top_n=12):
         """'More like this' for a detail page: item-to-item neighbours + taste match."""
@@ -162,6 +197,16 @@ class RecommendationEngine:
         v = (matrix[idx] * w[:, None]).sum(axis=0)
         norm = np.linalg.norm(v)
         return v / norm if norm > 0 else v
+
+    def _relevance(self, hist_idx, hist_w):
+        """Blend item-kNN, taste embedding and content, damped for low-quality films."""
+        knn, knn_from = self._knn_scores(hist_idx, hist_w)
+        u = self._profile(self.emb, hist_idx, hist_w)
+        emb_s = np.clip(self.emb @ u, 0.0, None)
+        c = self._profile(self.content, hist_idx, hist_w)
+        content_s = np.clip(self.content @ c, 0.0, None)
+        rel = self.W_KNN * knn + self.W_EMB * emb_s + self.W_CONTENT * content_s
+        return rel * (self.QUALITY_FLOOR + (1.0 - self.QUALITY_FLOOR) * self.quality), knn_from
 
     def _cold_start(self, mask, top_n, genre):
         # No history yet: well-loved, widely seen, currently watched titles,

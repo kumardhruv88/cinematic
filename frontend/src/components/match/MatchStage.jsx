@@ -8,6 +8,7 @@ import { cn, names, rating, runtime } from '../../lib/format';
 import { useSession } from '../../context/SessionContext';
 import PosterCard from '../movie/PosterCard';
 import TasteActions from '../taste/TasteActions';
+import TrailerButton from '../movie/TrailerButton';
 
 /* Where a card sits in the fan, by its distance d from the focused card. */
 const place = (d) => {
@@ -62,18 +63,27 @@ const Switcher = ({ onPick }) => {
 const MatchStage = ({ pick, onClose }) => {
     const [current, setCurrent] = useState(pick);
     const [focus, setFocus] = useState(0);              // position in the left→right order, 0 = centre
-    const { addToHistory } = useSession();
+    const { addToHistory, addSeenSeries } = useSession();
     const navigate = useNavigate();
     const dialog = useRef(null);
 
     useEffect(() => { setCurrent(pick); }, [pick]);
     // Viewing history feeds the film recommender; TMDB series ids are a different id space.
-    useEffect(() => { setFocus(0); if (current?.movieId && current.type !== 'tv') addToHistory(current.movieId); }, [current?.movieId, current?.type, addToHistory]);
+    useEffect(() => {
+        setFocus(0);
+        if (!current?.movieId) return;
+        if (current.type === 'tv') addSeenSeries(current);
+        else if (current.type !== 'tmovie') addToHistory(current.movieId);
+    }, [current?.movieId, current?.type, addToHistory, addSeenSeries]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const isTv = current.type === 'tv';
+    const isNewFilm = current.type === 'tmovie';      // too new for MovieLens: matched via TMDB
+    const isTmdb = isTv || isNewFilm;
     const { data, isLoading, isError, refetch } = useQuery({
-        queryKey: [isTv ? 'series-similar' : 'similar', current.movieId],
-        queryFn: () => getJSON(isTv ? `/api/series/${current.movieId}/similar?limit=24` : `/api/similar/${current.movieId}?limit=24`),
+        queryKey: [isTv ? 'series-similar' : isNewFilm ? 'tmdb-similar' : 'similar', current.movieId],
+        queryFn: () => getJSON(isTv ? `/api/series/${current.movieId}/similar?limit=24`
+            : isNewFilm ? `/api/tmdb/movie/${current.movieId}/similar?limit=24`
+                : `/api/similar/${current.movieId}?limit=24`),
         staleTime: 60 * 60 * 1000,
         retry: 1,
     });
@@ -113,7 +123,10 @@ const MatchStage = ({ pick, onClose }) => {
         return () => { document.body.style.overflow = prev; };
     }, []);
 
-    const details = (m) => { onClose(); navigate(m.type === 'tv' ? `/series/${m.movieId}` : `/movie/${m.movieId}`); };
+    const details = (m) => {
+        if (m.type === 'tmovie') { window.open(`https://www.themoviedb.org/movie/${m.movieId}`, '_blank', 'noopener'); return; }
+        onClose(); navigate(m.type === 'tv' ? `/series/${m.movieId}` : `/movie/${m.movieId}`);
+    };
     const ticks = maxPos - minPos + 1;
 
     return (
@@ -203,8 +216,9 @@ const MatchStage = ({ pick, onClose }) => {
                         <div className="mt-6 flex flex-wrap gap-2">
                             {!isPick && <button type="button" onClick={() => follow(f)} className="pill pill-ember h-11 px-5">Its matches <ArrowUpRight className="w-4 h-4" /></button>}
                             <button type="button" onClick={() => details(f)} className={cn('pill h-11 px-5', isPick ? 'pill-ember' : 'pill-cream')}>
-                                <Play className={'w-4 h-4 fill-current'} /> Details & trailer
+                                <Play className={'w-4 h-4 fill-current'} /> {f.type === 'tmovie' ? 'Details on TMDB' : f.type === 'tv' ? 'Series page' : 'Details & trailer'}
                             </button>
+                            {(f.type === 'tv' || f.type === 'tmovie') && <TrailerButton movie={f} className="h-11 px-5 pill-ghost" />}
                             <TasteActions movie={f} compact />
                         </div>
                     </div>
@@ -216,7 +230,7 @@ const MatchStage = ({ pick, onClose }) => {
                             <>
                                 <p className="max-w-[52ch] text-[16px] leading-relaxed text-cream/75">
                                     {matches.length ? `Its ${matches.length} closest ${isTv ? 'shows' : 'films'} fan out on either side, nearest first. ` : isLoading ? `Finding its closest ${isTv ? 'shows' : 'films'}… ` : `Not enough data to match this ${isTv ? 'show' : 'film'} yet. `}
-                                    {isTv
+                                    {isTmdb
                                         ? 'Match strength blends what its viewers went on to watch with shared themes, genres, creators and network.'
                                         : 'Match strength comes from 32 million ratings, reranked by what the films are about.'}
                                 </p>
@@ -237,7 +251,7 @@ const MatchStage = ({ pick, onClose }) => {
                             <>
                                 <p className="text-[15px] text-cream/60">Why it matches {film.title}</p>
                                 <ul className="mt-3 space-y-2">
-                                    {(f.why?.length ? f.why : [isTv ? 'Watched by the same viewers' : 'Loved by the same audience']).map(w => (
+                                    {(f.why?.length ? f.why : [isTmdb ? 'Watched by the same viewers' : 'Loved by the same audience']).map(w => (
                                         <li key={w} className="flex items-start gap-2.5 text-[16px] text-cream/85"><span className="mt-2 w-1.5 h-1.5 rounded-full bg-lime shrink-0" />{w}</li>
                                     ))}
                                 </ul>

@@ -45,6 +45,7 @@ def get_recommendations():
             saved_ids=_int_list(data.get('saved')),
             exclude_ids=_int_list(data.get('exclude')),
             skipped_ids=_int_list(data.get('skipped')),
+            stretch=_clamp_float(data.get('stretch'), 0, 1) or 0.0,
         )
         return jsonify({'status': 'success', 'data': recs})
     except Exception as e:
@@ -176,6 +177,88 @@ def get_series_detail(tv_id):
     if data:
         return jsonify({'status': 'success', 'data': data})
     return jsonify({'status': 'error', 'message': 'Series not found'}), 404
+
+# ──────────────────────────────────────────────
+# STREAMING  — what's new and big on each service
+# ──────────────────────────────────────────────
+@api_bp.route('/streaming/providers', methods=['GET'])
+def streaming_providers():
+    from .streaming import REGIONS, genre_list
+    service = APIService.get_instance()
+    region = request.args.get('region', 'IN')
+    return jsonify({'status': 'success', 'data': service.streaming.providers(region),
+                    'regions': [{'code': k, 'name': v} for k, v in REGIONS.items()], 'genres': genre_list()})
+
+
+@api_bp.route('/streaming/overview', methods=['GET'])
+def streaming_overview():
+    service = APIService.get_instance()
+    return jsonify({'status': 'success', **service.streaming.overview(request.args.get('provider', ''),
+                                                                      request.args.get('region', 'IN'))})
+
+
+@api_bp.route('/streaming/titles', methods=['GET'])
+def streaming_titles():
+    service = APIService.get_instance()
+    out = service.streaming.titles(
+        request.args.get('provider', ''),
+        region=request.args.get('region', 'IN'),
+        kind=request.args.get('kind', 'tv'),
+        sort=request.args.get('sort', 'popular'),
+        genre=request.args.get('genre') or None,
+        page=_clamp(request.args.get('page'), 1, 1, 20),
+    )
+    return jsonify({'status': 'success', **out})
+
+
+@api_bp.route('/series/for-you', methods=['POST'])
+def series_for_you():
+    """Body: {seeds: [tmdb tv id, ...] most recent first, exclude: [...]}"""
+    data = request.get_json(silent=True) or {}
+    service = APIService.get_instance()
+    return jsonify({'status': 'success', 'data': service.streaming.series_for_you(
+        _int_list(data.get('seeds')), exclude=_int_list(data.get('exclude')), limit=_clamp(data.get('limit'), 24, 1, 40))})
+
+
+@api_bp.route('/tmdb/<kind>/<int:tmdb_id>/similar', methods=['GET'])
+def tmdb_similar(kind, tmdb_id):
+    """Match stage for a TMDB series or a film too new for MovieLens."""
+    if kind not in ('tv', 'movie'):
+        return jsonify({'status': 'error', 'message': 'kind must be tv or movie'}), 400
+    service = APIService.get_instance()
+    data = service.get_tmdb_similar(kind, tmdb_id, _clamp(request.args.get('limit'), 24, 1, 40))
+    if data is None:
+        return jsonify({'status': 'error', 'message': 'Title not found'}), 404
+    return jsonify({'status': 'success', **data})
+
+
+@api_bp.route('/tmdb/<kind>/<int:tmdb_id>/videos', methods=['GET'])
+def tmdb_videos(kind, tmdb_id):
+    if kind not in ('tv', 'movie'):
+        return jsonify({'status': 'error', 'message': 'kind must be tv or movie'}), 400
+    return jsonify({'status': 'success', 'data': APIService.get_instance().tmdb_videos(kind, tmdb_id)})
+
+
+# ──────────────────────────────────────────────
+# WATCH PARTY and RATINGS IMPORT
+# ──────────────────────────────────────────────
+@api_bp.route('/party', methods=['POST'])
+def watch_party():
+    """Body: {people: [{name, ids: [movieId, ...]}, ...], limit}"""
+    data = request.get_json(silent=True) or {}
+    people = [{'name': str(p.get('name') or ''), 'ids': _int_list(p.get('ids'))}
+              for p in (data.get('people') or []) if isinstance(p, dict)]
+    service = APIService.get_instance()
+    return jsonify({'status': 'success', **service.get_party(people, _clamp(data.get('limit'), 24, 1, 40))})
+
+
+@api_bp.route('/import', methods=['POST'])
+def import_ratings():
+    """Body: {items: [{title, year, imdb, rating (0-10)}]} from a Letterboxd or IMDb export."""
+    data = request.get_json(silent=True) or {}
+    items = [i for i in (data.get('items') or []) if isinstance(i, dict)]
+    return jsonify({'status': 'success', **APIService.get_instance().import_ratings(items)})
+
 
 @api_bp.route('/series/<int:tv_id>/similar', methods=['GET'])
 def get_series_similar(tv_id):

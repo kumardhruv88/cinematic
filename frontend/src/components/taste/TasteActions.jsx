@@ -10,7 +10,7 @@ const TasteActions = ({ movie, compact = false, stop = false, className }) => {
     const liked = isLiked(movie.movieId), skipped = isSkipped(movie.movieId), saved = isInMyList(movie.movieId);
     const wrap = (fn) => (e) => { if (stop) e.stopPropagation(); fn(movie); };
     // Love / Not for me train the film recommender (MovieLens ids); a series can only be saved.
-    const isTv = movie.type === 'tv';
+    const isTv = movie.type === 'tv' || movie.type === 'tmovie';
 
     return (
         <div className={cn('flex flex-wrap gap-1.5', className)}>

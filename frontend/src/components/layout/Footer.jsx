@@ -11,7 +11,7 @@ const Footer = () => (
         </div>
         <nav aria-label="Footer" className="flex flex-col gap-2">
             <p className="text-[12px] uppercase tracking-[0.18em] text-cream/40 font-semibold mb-1">Explore</p>
-            {[['/', 'Browse'], ['/discover', 'Discover'], ['/top50', 'Top 50'], ['/trending', 'Trending'], ['/series', 'Series'], ['/taste', 'Your taste'], ['/how-it-works', 'How it works']]
+            {[['/', 'Browse'], ['/discover', 'Discover'], ['/streaming', 'Streaming'], ['/party', 'Watch party'], ['/top50', 'Top 50'], ['/trending', 'Trending'], ['/series', 'Series'], ['/taste', 'Your taste'], ['/how-it-works', 'How it works']]
                 .map(([to, l]) => <Link key={to} to={to} className="text-cream/75 hover:text-ember w-fit">{l}</Link>)}
         </nav>
         <div className="text-cream/50 space-y-3">

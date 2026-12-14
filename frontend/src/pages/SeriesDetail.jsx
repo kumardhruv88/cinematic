@@ -13,7 +13,7 @@ import { CastRow } from '../components/movie/Extras';
 const SeriesDetail = () => {
     const { id } = useParams();
     const navigate = useNavigate();
-    const { toggleWatchlist, isInMyList } = useSession();
+    const { toggleWatchlist, isInMyList, addSeenSeries } = useSession();
     const stage = useStage();
     const [season, setSeason] = useState(1);
 
@@ -41,6 +41,7 @@ const SeriesDetail = () => {
     });
 
     useEffect(() => { window.scrollTo(0, 0); setSeason(1); }, [id]);
+    useEffect(() => { if (show) addSeenSeries(show); }, [show?.movieId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     if (isLoading) return <div className="h-[80vh] rounded-[24px] bg-panel animate-pulse" aria-label="Loading" />;
     if (isError || !show) return (

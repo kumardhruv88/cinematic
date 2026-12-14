@@ -24,6 +24,17 @@
 
 ---
 
+## ✨ Features
+
+- **Match stage** — click any film or series: its 24 closest titles fan out in a coverflow, each with a match % and the reasons it's there.
+- **Discover** — describe a mood in plain words ("like Interstellar but more emotional", "heist, not too violent, under two hours").
+- **Streaming** — what's new, airing and top-rated on Netflix, Prime Video, Apple TV+, HBO Max, Disney+/JioHotstar and more, by region and genre, with trailers. Pick *My services* to focus on what you pay for.
+- **Series for you** — shows matched to the series you open or save (TMDB viewer recommendations blended with shared themes, creators and network).
+- **Watch party** — 2–4 people add favourites; the engine ranks films by how well they suit *everyone* (mean − spread), not the average.
+- **Import** — bring your Letterboxd or IMDb ratings CSV so recommendations start warm.
+- **Familiar ↔ Adventurous** — one slider trades well-known picks for lesser-watched films and a wider spread.
+- **Taste** — love / watchlist / not-for-me signals, stored only in your browser.
+
 ## 🏗️ System Architecture & Workflow
 
 Cinematiq utilizes a decoupled client-server architecture, allowing seamless asynchronous data fetching and real-time AI inference.

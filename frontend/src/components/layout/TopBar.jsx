@@ -10,9 +10,11 @@ import VoiceSearch from '../common/VoiceSearch';
 const NAV = [
     { to: '/', label: 'Browse', end: true },
     { to: '/discover', label: 'Discover' },
+    { to: '/streaming', label: 'Streaming' },
     { to: '/top50', label: 'Top 50' },
     { to: '/trending', label: 'Trending' },
     { to: '/series', label: 'Series' },
+    { to: '/party', label: 'Watch party' },
     { to: '/how-it-works', label: 'How it works' },
 ];
 

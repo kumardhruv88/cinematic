@@ -17,6 +17,8 @@ import Results from './pages/Results';
 import MovieDetail from './pages/MovieDetail';
 import Taste from './pages/Taste';
 import HowItWorks from './pages/HowItWorks';
+import Streaming from './pages/Streaming';
+import Party from './pages/Party';
 
 const queryClient = new QueryClient({
     defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } },
@@ -48,6 +50,8 @@ function App() {
                                         <Route path="/movie/:id" element={<MovieDetail />} />
                                         <Route path="/taste" element={<Taste />} />
                                         <Route path="/how-it-works" element={<HowItWorks />} />
+                                        <Route path="/streaming" element={<Streaming />} />
+                                        <Route path="/party" element={<Party />} />
                                         <Route path="/mylist" element={<Navigate to="/taste" replace />} />
                                         <Route path="/movies" element={<Navigate to="/search" replace />} />
                                         <Route path="*" element={<Navigate to="/" replace />} />
