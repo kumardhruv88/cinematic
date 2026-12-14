@@ -71,7 +71,7 @@ const Results = () => {
                 {look ? <Ground look={look} backdrop={backdrop} /> : backdrop && (
                     <>
                         <img src={backdrop} alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover opacity-35" />
-                        <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_top,#171412_10%,rgba(23,20,18,.4))]" />
+                        <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_top,#151718_10%,rgba(21,23,24,.4))]" />
                     </>
                 )}
                 <button type="button" onClick={() => navigate(-1)} className={cn('relative round-btn', look && inkFor(look) === 'text-ink' && 'text-ink border-ink/30')} aria-label="Back">

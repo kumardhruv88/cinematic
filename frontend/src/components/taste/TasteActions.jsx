@@ -21,7 +21,7 @@ const TasteActions = ({ movie, compact = false, stop = false, className }) => {
                 <Bookmark className={cn('w-4 h-4', saved && 'fill-ink')} /> {!compact && (saved ? 'Saved' : 'Watchlist')}
             </button>
             <button type="button" onClick={wrap(toggleSkip)} aria-pressed={skipped} aria-label="Not for me"
-                className={cn('round-btn w-10 h-10', skipped && 'bg-ember text-ink border-ember')}>
+                className={cn('round-btn w-10 h-10', skipped && 'bg-ember text-white border-ember')}>
                 <ThumbsDown className="w-4 h-4" />
             </button>
         </div>

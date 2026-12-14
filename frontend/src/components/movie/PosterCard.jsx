@@ -26,7 +26,7 @@ export const Figure = ({ movie, kind = 'rating', className }) => {
 
 /** No artwork: the title, set on an ember-to-ink ground. */
 const NoArt = ({ title }) => (
-    <div className="absolute inset-0 flex items-end p-4 pb-20 bg-[linear-gradient(160deg,#F04E1F_0%,#5a1a06_55%,#0B0907_100%)]">
+    <div className="absolute inset-0 flex items-end p-4 pb-20 bg-[linear-gradient(160deg,#0F8A94_0%,#06393E_55%,#0A0B0C_100%)]">
         <span className="display text-[26px] text-cream/90 break-words">{title}</span>
     </div>
 );
@@ -69,15 +69,15 @@ const PosterCard = ({ movie, figure = 'rating', badge, size = 'md', className, o
                     className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
                 : <NoArt title={movie.title} />}
 
-            <span aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_bottom,rgba(11,9,7,.5)_0%,rgba(11,9,7,0)_24%,rgba(11,9,7,0)_44%,rgba(11,9,7,.84)_70%,rgba(11,9,7,.97)_100%)]" />
+            <span aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_bottom,rgba(10,11,12,.5)_0%,rgba(10,11,12,0)_24%,rgba(10,11,12,0)_44%,rgba(10,11,12,.84)_70%,rgba(10,11,12,.97)_100%)]" />
             {figure !== 'none' && (
-                <span aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(85%_45%_at_100%_0%,rgba(11,9,7,.62)_0%,rgba(11,9,7,0)_75%)]" />
+                <span aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(85%_45%_at_100%_0%,rgba(10,11,12,.62)_0%,rgba(10,11,12,0)_75%)]" />
             )}
 
             {badge != null && (
                 <span className={cn('absolute top-2.5 left-2.5 grid place-items-center rounded-full font-bold tabular-nums',
                     typeof badge === 'string' ? 'h-8 px-3.5 bg-cream text-ink text-[11px] uppercase tracking-wider'
-                        : size === 'sm' ? 'w-5 h-5 text-[10px] bg-ember text-ink' : 'min-w-7 h-7 px-1.5 text-[12px] bg-ember text-ink')}>
+                        : size === 'sm' ? 'w-5 h-5 text-[10px] bg-ember text-white' : 'min-w-7 h-7 px-1.5 text-[12px] bg-ember text-white')}>
                     {badge}
                 </span>
             )}

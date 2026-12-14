@@ -46,7 +46,7 @@ const SeriesDetail = () => {
         <div className="space-y-1.5 md:space-y-2.5">
             <section className="relative overflow-hidden rounded-[24px] bg-panel min-h-[min(80vh,700px)] flex flex-col">
                 {backdrop && <img src={backdrop} alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover object-[center_25%]" />}
-                <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_top,rgba(11,9,7,.97)_0%,rgba(11,9,7,.7)_38%,rgba(11,9,7,.15)_72%),linear-gradient(to_right,rgba(11,9,7,.75)_0%,rgba(11,9,7,0)_60%)]" />
+                <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_top,rgba(10,11,12,.97)_0%,rgba(10,11,12,.7)_38%,rgba(10,11,12,.15)_72%),linear-gradient(to_right,rgba(10,11,12,.75)_0%,rgba(10,11,12,0)_60%)]" />
                 <div className="relative p-5 md:p-8">
                     <button type="button" onClick={() => navigate(-1)} className="round-btn bg-ink/50 backdrop-blur" aria-label="Back"><ArrowLeft className="w-4 h-4" /></button>
                 </div>
@@ -64,7 +64,7 @@ const SeriesDetail = () => {
                         </div>
                         {show.description && <p className="mt-5 max-w-[62ch] text-[15px] leading-relaxed text-cream/80 line-clamp-4">{show.description}</p>}
                         <div className="mt-6 flex flex-wrap gap-2">
-                            <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${show.title} official trailer`)}`} target="_blank" rel="noopener noreferrer" className="pill pill-ember h-11 px-5"><Play className="w-4 h-4 fill-ink" /> Trailer</a>
+                            <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${show.title} official trailer`)}`} target="_blank" rel="noopener noreferrer" className="pill pill-ember h-11 px-5"><Play className="w-4 h-4 fill-current" /> Trailer</a>
                             <button type="button" onClick={() => toggleWatchlist(show)} aria-pressed={saved}
                                 className={cn('pill h-11 px-5', saved ? 'pill-lime' : 'pill-ghost')}>
                                 {saved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />} {saved ? 'On your watchlist' : 'Watchlist'}
@@ -82,7 +82,7 @@ const SeriesDetail = () => {
                         <div className="scroller gap-1.5 max-w-full" role="tablist" aria-label="Seasons">
                             {seasons.map(s => (
                                 <button key={s.season_number} type="button" role="tab" aria-selected={season === s.season_number} onClick={() => setSeason(s.season_number)}
-                                    className={cn('pill-sm h-9 px-4 shrink-0', season === s.season_number ? 'bg-ember text-ink' : 'bg-panel-hi text-cream/80 hover:text-cream')}>
+                                    className={cn('pill-sm h-9 px-4 shrink-0', season === s.season_number ? 'bg-ember text-white' : 'bg-panel-hi text-cream/80 hover:text-cream')}>
                                     {s.name || `Season ${s.season_number}`}
                                 </button>
                             ))}

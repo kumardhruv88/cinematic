@@ -65,7 +65,7 @@ const MovieDetail = () => {
         <div className="space-y-1.5 md:space-y-2.5">
             <section className="relative overflow-hidden rounded-[24px] bg-panel min-h-[min(86vh,760px)] flex flex-col">
                 {backdrop && <img src={backdrop} alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover object-[center_25%]" />}
-                <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_top,rgba(11,9,7,.97)_0%,rgba(11,9,7,.7)_38%,rgba(11,9,7,.15)_72%),linear-gradient(to_right,rgba(11,9,7,.75)_0%,rgba(11,9,7,0)_60%)]" />
+                <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_top,rgba(10,11,12,.97)_0%,rgba(10,11,12,.7)_38%,rgba(10,11,12,.15)_72%),linear-gradient(to_right,rgba(10,11,12,.75)_0%,rgba(10,11,12,0)_60%)]" />
                 <div className="relative p-5 md:p-8">
                     <button type="button" onClick={() => navigate(-1)} className="round-btn bg-ink/50 backdrop-blur" aria-label="Back"><ArrowLeft className="w-4 h-4" /></button>
                 </div>
@@ -86,7 +86,7 @@ const MovieDetail = () => {
                             {movie.language && <span className="pill h-8 px-3.5 border border-cream/40 normal-case tracking-normal text-[13px]">{movie.language}</span>}
                         </div>
                         <div className="mt-6 flex flex-wrap gap-2">
-                            <button type="button" onClick={() => setShowTrailer(true)} className="pill pill-ember h-11 px-5"><Play className="w-4 h-4 fill-ink" /> Trailer</button>
+                            <button type="button" onClick={() => setShowTrailer(true)} className="pill pill-ember h-11 px-5"><Play className="w-4 h-4 fill-current" /> Trailer</button>
                             <button type="button" onClick={() => stage.open(movie)} className="pill pill-cream h-11 px-5">24 matches <ArrowUpRight className="w-4 h-4" /></button>
                             <TasteActions movie={movie} />
                         </div>
@@ -110,7 +110,7 @@ const MovieDetail = () => {
                             <div className="mt-3 flex flex-wrap gap-1.5">
                                 {movie.tags.map(t => (
                                     <button key={t} type="button" onClick={() => navigate(`/search?q=${encodeURIComponent(t)}`)}
-                                        className="pill-sm h-7 px-3 bg-panel-hi hover:bg-ember hover:text-ink transition-colors">{t}</button>
+                                        className="pill-sm h-7 px-3 bg-panel-hi hover:bg-ember hover:text-white transition-colors">{t}</button>
                                 ))}
                             </div>
                         </>

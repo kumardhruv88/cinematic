@@ -12,7 +12,7 @@ const IntroScreen = ({ onComplete }) => {
         <motion.div key="intro" className="fixed inset-0 z-[100] bg-ember grid place-items-center cursor-pointer" onClick={onComplete}
             initial={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.45 } }}>
             <motion.div initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-                className="text-ink text-center">
+                className="text-white text-center">
                 <div className="scale-[2.2] origin-center"><Logo /></div>
                 <p className="mt-10 text-[14px] font-semibold tracking-[0.2em] uppercase opacity-70">32M ratings · one taste</p>
             </motion.div>

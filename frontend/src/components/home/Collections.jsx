@@ -5,7 +5,7 @@ import { cn } from '../../lib/format';
 import Shelf from '../layout/Shelf';
 
 const GRADIENT = {
-    ember: 'linear-gradient(180deg,#ff8a55 0%,#F04E1F 26%,#a52f0b 62%,#1a0703 100%)',
+    ember: 'linear-gradient(180deg,#5FD3DB 0%,#16A6B1 26%,#0B6870 62%,#031C1F 100%)',
     blood: 'linear-gradient(180deg,#c8102e 0%,#8c0a1f 38%,#3a0410 76%,#120205 100%)',
     citrus: 'linear-gradient(180deg,#eaff8f 0%,#D6FF3D 30%,#7f9a12 66%,#1b2200 100%)',
     lagoon: 'linear-gradient(180deg,#0b0907 0%,#f2c48d 10%,#5fc9b8 30%,#13646b 60%,#041d24 100%)',
@@ -36,8 +36,8 @@ export const Ground = ({ look, backdrop }) => {
     if (look === 'smear' || look === 'ink') return (
         <>
             {backdrop && <img src={backdrop} alt="" aria-hidden="true" className={cn('absolute inset-0 w-full h-full object-cover', look === 'smear' ? 'grayscale contrast-125' : 'opacity-70')} />}
-            <div aria-hidden="true" className={cn('absolute inset-0', look === 'smear' ? 'bg-ember mix-blend-multiply' : 'bg-[linear-gradient(180deg,rgba(11,9,7,.2),rgba(11,9,7,.92))]')} />
-            {look === 'smear' && <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(180deg,rgba(11,9,7,0)_40%,rgba(11,9,7,.85)_100%)]" />}
+            <div aria-hidden="true" className={cn('absolute inset-0', look === 'smear' ? 'bg-ember mix-blend-multiply' : 'bg-[linear-gradient(180deg,rgba(10,11,12,.2),rgba(10,11,12,.92))]')} />
+            {look === 'smear' && <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(180deg,rgba(10,11,12,0)_40%,rgba(10,11,12,.85)_100%)]" />}
         </>
     );
     if (look === 'paper') return (

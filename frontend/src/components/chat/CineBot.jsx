@@ -42,9 +42,9 @@ const CineBot = () => {
                         initial={{ opacity: 0, y: 16, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 16, scale: 0.97 }}
                         transition={{ duration: 0.2 }}
                         className="fixed bottom-24 right-4 md:right-8 z-[70] w-[min(360px,calc(100vw-2rem))] max-h-[min(560px,70vh)] flex flex-col rounded-[24px] bg-panel ring-1 ring-cream/10 shadow-2xl overflow-hidden">
-                        <header className="flex items-center justify-between px-5 py-4 bg-ember text-ink">
+                        <header className="flex items-center justify-between px-5 py-4 bg-ember text-white">
                             <div><p className="display text-[26px] leading-none">CineBot</p><p className="text-[11px] font-semibold mt-1 opacity-70">Ask anything about films</p></div>
-                            <button type="button" onClick={() => setOpen(false)} aria-label="Close chat" className="round-btn w-9 h-9 border-ink/30 text-ink"><X className="w-4 h-4" /></button>
+                            <button type="button" onClick={() => setOpen(false)} aria-label="Close chat" className="round-btn w-9 h-9 border-white/40 text-white"><X className="w-4 h-4" /></button>
                         </header>
                         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3" aria-live="polite">
                             {messages.map((m, i) => (
@@ -66,13 +66,13 @@ const CineBot = () => {
                         <form onSubmit={(e) => { e.preventDefault(); send(); }} className="flex gap-2 p-3 border-t border-cream/10">
                             <input value={input} onChange={e => setInput(e.target.value)} disabled={loading} placeholder="Ask about any film…" aria-label="Message"
                                 className="flex-1 h-11 px-4 rounded-full bg-panel-hi outline-none text-[14px] placeholder:text-cream/40 focus:ring-2 focus:ring-ember" />
-                            <button type="submit" disabled={loading || !input.trim()} aria-label="Send" className="w-11 h-11 rounded-full bg-ember text-ink grid place-items-center disabled:opacity-40"><Send className="w-4 h-4" /></button>
+                            <button type="submit" disabled={loading || !input.trim()} aria-label="Send" className="w-11 h-11 rounded-full bg-ember text-white grid place-items-center disabled:opacity-40"><Send className="w-4 h-4" /></button>
                         </form>
                     </motion.div>
                 )}
             </AnimatePresence>
             <button type="button" onClick={() => setOpen(o => !o)} aria-label={open ? 'Close chat' : 'Open CineBot chat'} aria-expanded={open}
-                className="fixed bottom-5 right-4 md:bottom-8 md:right-8 z-[70] w-16 h-16 rounded-full bg-ember text-ink grid place-items-center shadow-[0_10px_40px_-8px_rgba(240,78,31,.7)] ring-4 ring-ink hover:bg-ember-hi transition-colors">
+                className="fixed bottom-5 right-4 md:bottom-8 md:right-8 z-[70] w-16 h-16 rounded-full bg-ember text-white grid place-items-center shadow-[0_10px_40px_-8px_rgba(15,138,148,.7)] ring-4 ring-ink hover:bg-ember-hi transition-colors">
                 {open ? <X className="w-6 h-6" /> : <MessageCircle className="w-6 h-6" />}
             </button>
         </>

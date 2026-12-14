@@ -40,7 +40,7 @@ const MatchSearch = ({ tryFilms = [] }) => {
     };
 
     return (
-        <section className="panel p-3 md:p-4 relative overflow-visible bg-[radial-gradient(70%_120%_at_100%_100%,rgba(240,78,31,.22)_0%,rgba(23,20,18,0)_60%)]">
+        <section className="panel p-3 md:p-4 relative overflow-visible bg-[radial-gradient(70%_120%_at_100%_100%,rgba(15,138,148,.22)_0%,rgba(21,23,24,0)_60%)]">
             <div ref={box} className="relative">
                 <form onSubmit={submit} className="flex items-center gap-2 rounded-full bg-cream p-1.5 pl-1.5">
                     <span className="pill h-11 md:h-14 px-4 md:px-6 bg-ink text-cream text-[12px] md:text-[14px]">

@@ -22,7 +22,7 @@ const HowItWorks = () => {
     return (
         <div className="space-y-1.5 md:space-y-2.5">
             <section className="relative overflow-hidden rounded-[24px] bg-panel p-6 md:p-12">
-                <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(60%_90%_at_100%_0%,rgba(240,78,31,.35)_0%,rgba(23,20,18,0)_70%)]" />
+                <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(60%_90%_at_100%_0%,rgba(15,138,148,.35)_0%,rgba(21,23,24,0)_70%)]" />
                 <p className="relative text-[12px] uppercase tracking-[0.2em] text-ember font-semibold">How it works</p>
                 <h1 className="relative display text-[56px] md:text-[128px] mt-4 max-w-[12ch]">Three signals, one shelf</h1>
                 <p className="relative mt-6 max-w-[64ch] text-[16px] text-cream/75 leading-relaxed">

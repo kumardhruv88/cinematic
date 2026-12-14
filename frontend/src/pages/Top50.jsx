@@ -11,9 +11,9 @@ const Top50 = () => {
     const films = home?.top50 || [];
     return (
         <div className="space-y-1.5 md:space-y-2.5">
-            <section className="relative overflow-hidden rounded-[24px] min-h-[340px] md:min-h-[400px] p-6 md:p-10 flex flex-col bg-[linear-gradient(180deg,#F04E1F_0%,#C2380F_30%,#8F2408_62%,#2A0B03_100%)]">
+            <section className="relative overflow-hidden rounded-[24px] min-h-[340px] md:min-h-[400px] p-6 md:p-10 flex flex-col bg-[linear-gradient(180deg,#16A6B1_0%,#0F8A94_30%,#075158_64%,#04272B_100%)]">
                 <button type="button" onClick={() => navigate(-1)} aria-label="Back"
-                    className="round-btn w-12 h-12 bg-ink/25 border border-ink/20 text-cream hover:bg-ink/40"><ArrowLeft className="w-5 h-5" /></button>
+                    className="round-btn w-12 h-12 bg-white/10 border border-white/25 text-white hover:bg-white/20"><ArrowLeft className="w-5 h-5" /></button>
                 <div className="mt-auto flex flex-col md:flex-row md:items-end md:justify-between gap-6">
                     <h1 className="display text-[96px] md:text-[176px] leading-[0.82]">Top 50</h1>
                     <div className="md:text-left md:max-w-[44ch] pb-2">

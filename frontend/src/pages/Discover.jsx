@@ -45,8 +45,8 @@ const Discover = () => {
 
     return (
         <div className="space-y-1.5 md:space-y-2.5">
-            <section className="rounded-[24px] bg-[linear-gradient(160deg,#F04E1F_0%,#D8401A_55%,#B83212_100%)] text-ink p-6 md:p-12">
-                <p className="max-w-[40ch] text-[17px] md:text-[20px] leading-snug text-ink/80">
+            <section className="rounded-[24px] bg-[linear-gradient(160deg,#16A6B1_0%,#0F8A94_50%,#0B737C_100%)] text-white p-6 md:p-12">
+                <p className="max-w-[40ch] text-[17px] md:text-[20px] leading-snug text-white/85">
                     Describe what you’re in the mood for: a feeling, a film it should be like, how long you’ve got.
                 </p>
                 <form onSubmit={(e) => { e.preventDefault(); run(); }}>
@@ -57,15 +57,15 @@ const Discover = () => {
                         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(); } }}
                         rows={2}
                         aria-label="Describe what you're in the mood for"
-                        className="mt-6 w-full resize-none bg-transparent outline-none text-[40px] md:text-[84px] leading-[1.02] font-semibold tracking-[-0.04em] text-ink placeholder:text-ink/35 [field-sizing:content] min-h-[2.1em]"
+                        className="mt-6 w-full resize-none bg-transparent outline-none text-[40px] md:text-[84px] leading-[1.02] font-semibold tracking-[-0.04em] text-white placeholder:text-white/40 [field-sizing:content] min-h-[2.1em]"
                     />
                     <div className="mt-8 flex flex-wrap gap-2">
-                        <button type="submit" className="pill h-12 px-6 bg-ink text-cream hover:bg-black">
+                        <button type="submit" className="pill h-12 px-6 bg-white text-ink hover:bg-cream">
                             Find films <ArrowUpRight className="w-4 h-4" />
                         </button>
                         {EXAMPLES.map(x => (
                             <button key={x} type="button" onClick={() => { setText(x); run(x); }}
-                                className="pill h-12 px-5 normal-case tracking-normal text-[15px] font-medium bg-ink/15 hover:bg-ink/25 text-ink">
+                                className="pill h-12 px-5 normal-case tracking-normal text-[15px] font-medium bg-black/15 hover:bg-black/25 text-white">
                                 {x}
                             </button>
                         ))}
@@ -79,7 +79,7 @@ const Discover = () => {
                         <span className="text-[16px] text-cream/60 mr-1">I read that as</span>
                         {isFetching && <span className="skeleton h-10 w-40 rounded-full" />}
                         {!isFetching && data?.chips?.map(c => (
-                            <span key={c.kind + c.label} className={cn('pill h-10 px-4 normal-case tracking-normal text-[15px] font-medium', CHIP[c.kind] || 'bg-ember text-ink')}>
+                            <span key={c.kind + c.label} className={cn('pill h-10 px-4 normal-case tracking-normal text-[15px] font-medium', CHIP[c.kind] || 'bg-ember text-white')}>
                                 {c.label}
                             </span>
                         ))}

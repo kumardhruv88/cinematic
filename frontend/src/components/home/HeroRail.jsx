@@ -53,7 +53,7 @@ const HeroRail = ({ films = [] }) => {
                                 'w-[calc(100%-36px)] md:w-[calc(100%-120px)] h-[min(78vh,680px)] min-h-[460px]', !active && 'cursor-pointer')}>
                             {src && <img src={src} alt="" loading={i < 2 ? 'eager' : 'lazy'} decoding="async"
                                 className="absolute inset-0 w-full h-full object-cover object-[center_25%]" />}
-                            <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_top,rgba(11,9,7,.94)_0%,rgba(11,9,7,.55)_34%,rgba(11,9,7,0)_64%),linear-gradient(to_right,rgba(11,9,7,.6)_0%,rgba(11,9,7,0)_55%)]" />
+                            <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_top,rgba(10,11,12,.94)_0%,rgba(10,11,12,.55)_34%,rgba(10,11,12,0)_64%),linear-gradient(to_right,rgba(10,11,12,.6)_0%,rgba(10,11,12,0)_55%)]" />
 
                             {m.directors?.length ? (
                                 <p className="absolute top-5 right-5 hidden sm:block px-3.5 py-2 rounded-full bg-ink/60 backdrop-blur-md text-[13px] text-cream/75">

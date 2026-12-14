@@ -131,7 +131,7 @@ const MatchStage = ({ pick, onClose }) => {
 
                 {/* The fan */}
                 <section aria-label="Matches" className="relative [--w:clamp(150px,19vw,280px)] h-[calc(var(--w)*1.5+90px)] mt-4 select-none">
-                    <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(42%_60%_at_50%_50%,rgba(240,78,31,.42)_0%,rgba(143,36,8,.18)_45%,rgba(11,9,7,0)_75%)]" />
+                    <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(42%_60%_at_50%_50%,rgba(15,138,148,.42)_0%,rgba(7,81,88,.18)_45%,rgba(10,11,12,0)_75%)]" />
                     <motion.div className="absolute inset-0" drag="x" dragConstraints={{ left: 0, right: 0 }} dragElastic={0.15}
                         onDragEnd={(_, i) => { if (Math.abs(i.offset.x) > 60) move(i.offset.x < 0 ? 1 : -1); }}>
                         {isLoading && Array.from({ length: 8 }, (_, i) => {
@@ -151,7 +151,7 @@ const MatchStage = ({ pick, onClose }) => {
                                     initial={{ opacity: 0, x: '0%', scale: 0.7 }}
                                     animate={{ opacity: 1, x: p.x, scale: p.scale }}
                                     transition={{ type: 'spring', stiffness: 260, damping: 32 }}>
-                                    <div className={cn('relative rounded-[20px]', at && 'ring-[3px] ring-cream shadow-[0_30px_80px_-20px_rgba(240,78,31,.6)]')}>
+                                    <div className={cn('relative rounded-[20px]', at && 'ring-[3px] ring-cream shadow-[0_30px_80px_-20px_rgba(15,138,148,.6)]')}>
                                         <PosterCard movie={m} size="fill" figure={rank === 0 ? 'rating' : 'match'}
                                             badge={rank === 0 ? 'Your pick' : rank}
                                             onSelect={() => (at ? (rank === 0 ? details(m) : follow(m)) : setFocus(pos))} />
@@ -198,7 +198,7 @@ const MatchStage = ({ pick, onClose }) => {
                         <div className="mt-6 flex flex-wrap gap-2">
                             {!isPick && <button type="button" onClick={() => follow(f)} className="pill pill-ember h-11 px-5">Its matches <ArrowUpRight className="w-4 h-4" /></button>}
                             <button type="button" onClick={() => details(f)} className={cn('pill h-11 px-5', isPick ? 'pill-ember' : 'pill-cream')}>
-                                <Play className={cn('w-4 h-4', isPick ? 'fill-ink' : 'fill-ink')} /> Details & trailer
+                                <Play className={'w-4 h-4 fill-current'} /> Details & trailer
                             </button>
                             <TasteActions movie={f} compact />
                         </div>

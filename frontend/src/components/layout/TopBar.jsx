@@ -25,7 +25,7 @@ export const Logo = () => (
             <span className="absolute left-[15px] top-[8px] w-[10px] h-[16px] rounded-[2px] bg-ember/45" />
             <span className="absolute left-[17px] top-[13px] w-[6px] h-[6px] rounded-full bg-lime" />
         </span>
-        <span className="text-[19px] font-extrabold tracking-[0.06em] [font-stretch:80%] text-ink">CINEMATIQ</span>
+        <span className="text-[19px] font-extrabold tracking-[0.06em] [font-stretch:80%] text-white">CINEMATIQ</span>
     </span>
 );
 
@@ -93,8 +93,8 @@ const CommandSearch = () => {
     return (
         <div ref={box} className="relative flex-1 min-w-0">
             <form role="search" onSubmit={(e) => { e.preventDefault(); go(); }}
-                className="flex items-center h-11 rounded-full bg-ink/90 pl-4 pr-1.5 gap-2 ring-1 ring-ink focus-within:ring-cream/40">
-                <Search className="w-4 h-4 text-cream/50 shrink-0" aria-hidden="true" />
+                className="flex items-center h-11 rounded-full bg-black/20 pl-4 pr-1.5 gap-2 ring-1 ring-white/15 focus-within:ring-white/50">
+                <Search className="w-4 h-4 text-white/70 shrink-0" aria-hidden="true" />
                 <input
                     value={q}
                     onChange={(e) => { setQ(e.target.value); setOpen(true); }}
@@ -114,7 +114,7 @@ const CommandSearch = () => {
                         <button key={`c-${i}`} type="button" role="option" aria-selected={active === i}
                             onMouseEnter={() => setActive(i)} onClick={() => choose(it)}
                             className={cn('w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] text-left', active === i && 'bg-panel-hi')}>
-                            {React.createElement(KIND_ICON[it.c.kind] || Tag, { className: 'w-4 h-4 text-ember shrink-0' })}
+                            {React.createElement(KIND_ICON[it.c.kind] || Tag, { className: 'w-4 h-4 text-ember-hi shrink-0' })}
                             <span className="flex-1 text-[14px]">{it.c.label}</span>
                             <span className="text-[11px] uppercase tracking-wider text-cream/40">{it.c.sublabel || it.c.kind}</span>
                         </button>
@@ -150,14 +150,14 @@ const TopBar = () => {
                 <nav aria-label="Main" className="order-3 lg:order-none w-full lg:w-auto scroller gap-1">
                     {NAV.map(n => (
                         <NavLink key={n.to} to={n.to} end={n.end}
-                            className={({ isActive }) => cn('pill h-11 shrink-0', isActive ? 'bg-cream text-ink' : 'bg-ink/10 text-ink hover:bg-ink/20')}>
+                            className={({ isActive }) => cn('pill h-11 shrink-0', isActive ? 'bg-white text-ink' : 'bg-white/10 text-white hover:bg-white/20')}>
                             {n.label}
                         </NavLink>
                     ))}
                 </nav>
                 <CommandSearch />
                 <NavLink to="/taste"
-                    className={({ isActive }) => cn('pill h-11 pl-1.5 pr-4 shrink-0', isActive ? 'bg-ink text-cream' : 'bg-ink/10 text-ink hover:bg-ink/20')}>
+                    className={({ isActive }) => cn('pill h-11 pl-1.5 pr-4 shrink-0', isActive ? 'bg-white text-ink' : 'bg-white/10 text-white hover:bg-white/20')}>
                     <span className={cn('w-8 h-8 rounded-full grid place-items-center', tasteCount ? 'bg-lime text-ink' : 'border border-dashed border-current')}>
                         {tasteCount ? <span className="text-[12px] font-bold">{tasteCount}</span> : <Heart className="w-3.5 h-3.5" />}
                     </span>
